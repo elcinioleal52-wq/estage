@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env.*
+!.env.example
+coverage/
+npm-debug.log*
+
+.ui-validation/
+.ui-validation.log
+.phase4-validation-20261118/
+.phase4-validation-20261118.*

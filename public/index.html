@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-PT">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <meta name="description" content="Gestão administrativa de cursos e formações">
+    <title>Formação | Gestão</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main id="app" aria-live="polite">
+      <section class="screen-loading" aria-label="A carregar aplicação">
+        <span class="loading-mark" aria-hidden="true">F</span>
+        <span>A preparar o seu espaço de trabalho…</span>
+      </section>
+    </main>
+    <div id="toast-region" class="toast-region" aria-live="assertive" aria-atomic="true"></div>
+    <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+      <form method="dialog" class="confirm-card">
+        <span class="eyebrow">Confirmação</span>
+        <h2 id="confirm-title">Eliminar registo?</h2>
+        <p id="confirm-message">Esta ação não pode ser desfeita.</p>
+        <div class="dialog-actions">
+          <button class="button button-quiet" value="cancel">Cancelar</button>
+          <button class="button button-danger" value="confirm">Eliminar</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

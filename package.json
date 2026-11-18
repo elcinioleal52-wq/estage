@@ -1,0 +1,28 @@
+{
+  "name": "gestao-cursos-formacoes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Sistema de Gestão de Cursos e Formações",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "dev": "node --watch --env-file-if-exists=.env src/server.js",
+    "db:migrate": "node --env-file-if-exists=.env src/database/run-migrations.js",
+    "db:seed": "node --env-file-if-exists=.env src/database/run-seeds.js",
+    "db:create-admin": "node --env-file-if-exists=.env src/database/create-admin.js",
+    "test": "node --env-file-if-exists=.env --test"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "express": "^5.1.0",
+    "express-session": "^1.18.2",
+    "mysql2": "^3.14.4",
+    "zod": "^4.1.11"
+  },
+  "allowScripts": {
+    "bcrypt@6.0.0": true
+  }
+}
