@@ -3,7 +3,7 @@ import { createDashboardRepository } from "../repositories/dashboard.repository.
 export function createDashboardService(pool) {
   const repository = createDashboardRepository(pool);
   return {
-    summary: () => repository.summary(),
-    classDistribution: () => repository.classDistribution(),
+    summary: (authUser) => repository.summary(authUser),
+    classDistribution: (authUser) => repository.classDistribution(authUser),
   };
 }

@@ -9,4 +9,8 @@ export default defineResource({
     status: fields.class.status.unwrap(),
   },
   searchFields: ["name", "location"],
+  presentation: {
+    fields: ["courses.name AS course_name"],
+    joins: ["LEFT JOIN courses ON courses.id = classes.course_id"],
+  },
 });

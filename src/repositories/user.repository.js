@@ -2,7 +2,7 @@ export function createUserRepository(pool) {
   return {
     async findByEmail(email) {
       const [rows] = await pool.execute(
-        `SELECT id, email, password_hash, role, is_active
+        `SELECT id, email, password_hash, role, trainer_id, auth_version, is_active
          FROM users WHERE email = ? LIMIT 1`,
         [email],
       );

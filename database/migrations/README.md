@@ -13,3 +13,38 @@ state manually before trying again; do not assume automatic rollback.
 Supported versions are MySQL 8.0.16+ and MariaDB 10.6+. Migrations must only
 target the database selected by the configured connection. Configure `.env`
 before running a migration; the runner never creates or drops a database.
+
+The migration runner has no rollback command. The course-module migration is
+additive and does not populate existing courses with invented curriculum data.
+
+Migration `007_academic_workflows.sql` adds academic workflow states, configurable
+assessment types and passing settings, correction history, conclusions and internal
+notifications. Existing academic records remain intact.
+
+Before applying `009_safe_archival.sql`, create and verify a restorable backup.
+It adds archival flags and replaces the result-correction FK with `RESTRICT`;
+the migration must be applied explicitly after the backup is available.
+
+Migration `010_enrollment_states_academic_records.sql` implements the approved
+enrollment lifecycle, maps legacy `enrolled` records to `confirmed`, creates
+one academic learner snapshot per existing or new enrollment, and makes
+confirmed enrollments the only state that consumes class capacity. Existing
+student records and enrollment history remain preserved.
+
+Migration `011_waitlist.sql` adds waiting-list entries, provisional offers,
+auditable state history and a reserved-vacancy counter. The migration replaces
+the enrollment capacity triggers to account for temporary reservations.
+
+Migration `012_recurring_schedules_and_rooms.sql` adds the room directory,
+recurring weekday schedules and links sessions to rooms and generated schedule
+dates. It imports legacy room names from existing class/session locations,
+preserves session rows, and adds database-side shift and same-room overlap
+checks. Session generation remains explicit and requires a caller-supplied
+inclusive date range.
+
+Migration 010 or 011 must never be re-applied directly after a partial failure.
+The checksum runner records a migration only after every SQL statement succeeds.
+If DDL executed without a checksum record, create a backup, inspect
+`schema_migrations` and the affected tables/triggers, correct the partial state
+manually, and resume using the same tested migration file. Do not edit an
+already recorded migration checksum or use destructive reset commands.

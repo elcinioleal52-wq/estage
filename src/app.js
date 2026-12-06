@@ -6,6 +6,9 @@ import { config } from "./config/env.js";
 import { csrfProtection } from "./middlewares/csrf.js";
 import { createAuthRouter } from "./routes/auth.routes.js";
 import { createDashboardRouter } from "./routes/dashboard.routes.js";
+import { createUserRouter } from "./routes/user.routes.js";
+import { createCourseCurriculumRouter } from "./routes/course-curriculum.routes.js";
+import { createAcademicRouter } from "./routes/academic.routes.js";
 import healthRouter from "./routes/health.routes.js";
 import { createResourceModule } from "./routes/resource.routes.js";
 import { resourceModules } from "./modules/index.js";
@@ -22,6 +25,7 @@ export function createApp({
   sessionSecret,
   nodeEnv = config.nodeEnv,
   secureCookie = config.session.secureCookie,
+  trustedProxyHops = config.trustedProxyHops,
 }) {
   if (!sessionStore) {
     throw new Error("A persistent session store is required.");
@@ -32,12 +36,32 @@ export function createApp({
   if (nodeEnv === "production" && !secureCookie) {
     throw new Error("SESSION_SECURE_COOKIE must be true in production.");
   }
+  if (!Number.isInteger(trustedProxyHops) || trustedProxyHops < 0 || trustedProxyHops > 10) {
+    throw new Error("TRUST_PROXY_HOPS must be an integer between 0 and 10.");
+  }
 
   const app = express();
   const cookieName = "scf.sid";
   const cookieSecure = secureCookie || nodeEnv === "production";
 
   app.disable("x-powered-by");
+  app.set("trust proxy", trustedProxyHops);
+  app.use((request, response, next) => {
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    response.setHeader("X-Frame-Options", "DENY");
+    response.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'",
+    );
+    if (request.secure) {
+      response.setHeader(
+        "Strict-Transport-Security",
+        "max-age=15552000",
+      );
+    }
+    next();
+  });
   app.use((request, response, next) => {
     request.id = randomUUID();
     response.setHeader("x-request-id", request.id);
@@ -68,6 +92,9 @@ export function createApp({
     createAuthRouter(pool, cookieName, cookieSecure),
   );
   app.use("/api/dashboard", createDashboardRouter(pool));
+  app.use("/api/users", createUserRouter(pool));
+  app.use("/api/courses", createCourseCurriculumRouter(pool));
+  app.use("/api/academic", createAcademicRouter(pool));
   for (const module of resourceModules) {
     const resourceModule = createResourceModule(pool, module.definition);
     app.use(`/api/${module.path}`, resourceModule.router);

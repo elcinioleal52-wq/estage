@@ -47,7 +47,7 @@ export function createAuthController(pool, cookieName, secureCookie) {
     },
 
     me: (request, response) => {
-      response.status(200).json({ user: request.session.user });
+      response.status(200).json({ user: request.authUser });
     },
   };
 }

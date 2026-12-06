@@ -3,8 +3,9 @@
 ## Estado
 
 O projeto contém uma API modular em Express, um endpoint de saúde, pool
-MySQL/MariaDB, migrations versionadas e seeds fictícios. Os módulos de negócio
-continuam por implementar. Consulte o [modelo relacional](./data-model.md).
+MySQL/MariaDB, migrations versionadas e seeds fictícios. Os módulos incluem
+gestão académica, planos curriculares por curso, autenticação e dashboard.
+Consulte o [modelo relacional](./data-model.md).
 
 ## Requisitos
 
@@ -32,10 +33,10 @@ configuração de base de dados válida. Não existe endpoint público de regist
 ## API
 
 Consulte [endpoints, autenticação e exemplos](./backend-api.md) e os
-[campos dos formulários](./frontend-forms.md). As operações
-de gestão estão autorizadas apenas para `admin`; a matriz de permissões de
-`trainer` e `student` aguarda decisão de negócio. Todo pedido mutável exige
-token CSRF emitido por `/api/auth/csrf` e enviado em `X-CSRF-Token`.
+[campos dos formulários](./frontend-forms.md). Gestão de currículo e cursos
+está autorizada para `admin` e `institution_staff`; não são concedidas
+permissões curriculares a formadores. Todo pedido mutável exige token CSRF
+emitido por `/api/auth/csrf` e enviado em `X-CSRF-Token`.
 
 Para executar testes de integração, configure `TEST_DB_*` para uma base de
 teste dedicada, separada de `DB_NAME`. Aplique as migrations também à base de
@@ -55,9 +56,11 @@ teste com `DB_NAME` apontando para ela antes de executar a suite.
 - `database/seeds`: dados fictícios de demonstração.
 - `test`: testes automatizados.
 
-## Decisões de negócio pendentes
+## Decisões de negócio e limitações pendentes
 
-Antes de construir os módulos de negócio, confirmar:
+As áreas seguintes continuam por confirmar ou não estão implementadas; consulte
+o [README principal](../README.md) para as funcionalidades disponíveis na
+versão atual:
 
 1. Matriz de permissões dos perfis `trainer` e `student`, associação entre
    contas e registos académicos; a criação da primeira conta admin é CLI.
@@ -76,7 +79,7 @@ origin evita ampliar desnecessariamente a superfície de confiança.
 
 ## Estado da implementação
 
-Autenticação por sessão, CSRF, CRUD administrativo, dashboard e testes de
-integração estão implementados. A política detalhada de acesso para formadores
-e formandos, autenticação de recuperação de conta e frontend permanecem fora
-do escopo implementado.
+Autenticação por sessão, CSRF, CRUD administrativo, gestão de utilizadores,
+planos curriculares e dashboard estão implementados. A migration 006 adiciona
+os módulos curriculares sem criar módulos automaticamente para cursos já
+existentes. O executor é forward-only e não suporta rollback automático.

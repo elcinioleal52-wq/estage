@@ -17,20 +17,24 @@ INSERT INTO classes (
   (900001, 900001, 'Turma Demo GP-01', '2026-10-01', '2027-01-31', 12, 'active', 'Sala Demo 1'),
   (900002, 900002, 'Turma Demo AD-01', '2026-11-01', '2027-02-28', 10, 'active', 'Sala Demo 2');
 
+INSERT INTO rooms (id, name) VALUES
+  (900001, 'Sala Demo 1'),
+  (900002, 'Sala Demo 2');
+
 INSERT INTO trainer_assignments (class_id, trainer_id, assigned_at) VALUES
   (900001, 900001, '2026-09-01 09:00:00'),
   (900002, 900002, '2026-10-01 09:00:00');
 
 INSERT INTO lessons (
-  id, class_id, trainer_id, title, starts_at, ends_at, location
+  id, class_id, trainer_id, room_id, title, starts_at, ends_at, location
 ) VALUES
-  (900001, 900001, 900001, 'Planeamento e âmbito', '2026-12-01 09:00:00', '2026-12-01 12:00:00', 'Sala Demo 1'),
-  (900002, 900002, 900002, 'Preparação de dados', '2026-12-02 09:00:00', '2026-12-02 12:00:00', 'Sala Demo 2');
+  (900001, 900001, 900001, 900001, 'Planeamento e âmbito', '2026-12-01 09:00:00', '2026-12-01 12:00:00', 'Sala Demo 1'),
+  (900002, 900002, 900002, 900002, 'Preparação de dados', '2026-12-02 09:00:00', '2026-12-02 12:00:00', 'Sala Demo 2');
 
 INSERT INTO enrollments (id, class_id, student_id, status) VALUES
-  (900001, 900001, 900001, 'enrolled'),
-  (900002, 900001, 900002, 'enrolled'),
-  (900003, 900002, 900003, 'enrolled');
+  (900001, 900001, 900001, 'confirmed'),
+  (900002, 900001, 900002, 'confirmed'),
+  (900003, 900002, 900003, 'confirmed');
 
 INSERT INTO attendance (class_id, lesson_id, enrollment_id, status) VALUES
   (900001, 900001, 900001, 'present'),

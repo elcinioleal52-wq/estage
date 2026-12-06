@@ -1,8 +1,20 @@
-export function errorHandler(error, _request, response, _next) {
+export function errorHandler(error, request, response, _next) {
   if (response.headersSent) {
     return;
   }
 
+  const routePath = Array.isArray(request.route?.path)
+    ? request.route.path.join("|")
+    : request.route?.path;
+  const endpointPath = request.path?.replace(/\/\d+(?=\/|$)/g, "/:id");
+  const endpoint =
+    endpointPath ?? `${request.baseUrl ?? ""}${routePath ?? ""}`;
+  const missingColumnMatch =
+    error.code === "ER_BAD_FIELD_ERROR"
+      ? error.message?.match(/Unknown column '([^']+)'/)
+      : null;
+  const missingColumn = missingColumnMatch?.[1];
+  const columnParts = missingColumn?.split(".");
   const isInvalidJson = error.type === "entity.parse.failed";
   const status =
     Number.isInteger(error.status) && error.status >= 400 && error.status < 600
@@ -10,8 +22,33 @@ export function errorHandler(error, _request, response, _next) {
       : 500;
 
   if (status === 500) {
+    const safeMessage = error.code === "ER_DUP_ENTRY"
+      ? "Duplicate entry."
+      : error.message;
     console.error(
-      `Unhandled application error${error.code ? ` (${error.code})` : ""}.`,
+      JSON.stringify({
+        message: "Unhandled application error.",
+        requestId: request.id,
+        operation: `${request.method ?? "UNKNOWN"} ${endpoint || "unknown endpoint"}`,
+        code: error.code,
+        errno: error.errno,
+        sqlState: error.sqlState,
+        error:
+          error.code === "ER_BAD_FIELD_ERROR"
+            ? error.message
+            : safeMessage,
+        ...(missingColumn
+          ? {
+              missingColumn,
+              ...(columnParts.length > 1
+                ? {
+                    tableOrAlias: columnParts.at(-2),
+                    columnName: columnParts.at(-1),
+                  }
+                : { columnName: missingColumn }),
+            }
+          : {}),
+      }),
     );
   }
 

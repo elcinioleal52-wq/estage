@@ -20,7 +20,7 @@ export function createAuthService(pool) {
       const hash = user?.password_hash ?? (await getDummyHash());
       const passwordMatches = await bcrypt.compare(password, hash);
 
-      if (!user || !user.is_active || !passwordMatches) {
+      if (!user || !user.is_active || user.role === "student" || !passwordMatches) {
         throw new ApiError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
       }
 
@@ -28,6 +28,8 @@ export function createAuthService(pool) {
         id: String(user.id),
         email: user.email,
         role: user.role,
+        trainerId: user.trainer_id == null ? null : String(user.trainer_id),
+        authVersion: Number(user.auth_version),
       };
     },
 

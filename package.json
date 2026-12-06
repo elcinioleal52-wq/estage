@@ -13,6 +13,7 @@
     "db:migrate": "node --env-file-if-exists=.env src/database/run-migrations.js",
     "db:seed": "node --env-file-if-exists=.env src/database/run-seeds.js",
     "db:create-admin": "node --env-file-if-exists=.env src/database/create-admin.js",
+    "db:check-account-policy": "node --env-file-if-exists=.env src/database/check-account-policy.js",
     "test": "node --env-file-if-exists=.env --test"
   },
   "dependencies": {

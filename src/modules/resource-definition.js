@@ -23,18 +23,21 @@ export const fields = Object.freeze({
     name: shortText(150),
     description: optionalText(20_000),
     duration_hours: positiveDecimalSchema.nullable().optional(),
+    is_active: z.boolean().optional(),
   },
   trainer: {
     first_name: shortText(100),
     last_name: shortText(100),
     email: optionalEmail,
     phone: optionalText(32),
+    is_active: z.boolean().optional(),
   },
   student: {
     first_name: shortText(100),
     last_name: shortText(100),
     email: optionalEmail,
     phone: optionalText(32),
+    is_active: z.boolean().optional(),
   },
   class: {
     course_id: idField,
@@ -44,11 +47,12 @@ export const fields = Object.freeze({
     capacity: z.number().int().min(1).max(65_535),
     status: z.enum(["planned", "active", "completed", "cancelled"]).optional(),
     location: optionalText(200),
+    is_archived: z.boolean().optional(),
   },
   enrollment: {
     class_id: idField,
     student_id: idField,
-    status: z.enum(["enrolled", "cancelled", "completed"]).optional(),
+    status: z.enum(["pending", "confirmed", "cancelled", "completed", "deserted"]).optional(),
   },
   trainerAssignment: {
     class_id: idField,
@@ -57,21 +61,26 @@ export const fields = Object.freeze({
   },
   lesson: {
     class_id: idField,
+    module_id: idField,
+    session_type: z.enum(["theory", "practice"]),
     trainer_id: idField,
+    room_id: idField.optional(),
     title: shortText(180),
     starts_at: datetimeSchema,
     ends_at: datetimeSchema,
     location: optionalText(200),
-    status: z.enum(["scheduled", "completed", "cancelled"]).optional(),
+    status: z.enum(["scheduled", "completed", "cancelled", "suspended"]).optional(),
   },
   attendance: {
     class_id: idField,
     lesson_id: idField,
     enrollment_id: idField,
-    status: z.enum(["present", "absent", "late", "excused"]),
+    status: z.enum(["present", "absent", "late", "excused", "justified"]),
   },
   assessment: {
     class_id: idField,
+    module_id: idField.nullable().optional(),
+    assessment_type_id: idField.nullable().optional(),
     title: shortText(180),
     description: optionalText(20_000),
     max_score: positiveDecimalSchema,
@@ -93,6 +102,7 @@ export function defineResource({
   filters = {},
   searchFields = [],
   orderBy = keyFields,
+  presentation = {},
 }) {
   const createSchema = z
     .object(resourceFields)
@@ -106,6 +116,25 @@ export function defineResource({
             message: "Required field.",
           });
         }
+      }
+      if (
+        table === "lessons" &&
+        value.starts_at !== undefined &&
+        value.ends_at !== undefined &&
+        value.ends_at <= value.starts_at
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["ends_at"],
+          message: "The lesson must end after it starts.",
+        });
+      }
+      if (table === "lessons" && !value.room_id && !value.location) {
+        context.addIssue({
+          code: "custom",
+          path: ["room_id"],
+          message: "A registered room is required.",
+        });
       }
     });
   const updateSchema = z
@@ -131,6 +160,7 @@ export function defineResource({
       limit: z.coerce.number().int().min(1).max(100).default(25),
       offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
       search: z.string().trim().min(1).max(100).optional(),
+      active_only: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
       ...Object.fromEntries(
         Object.entries(filters).map(([field, schema]) => [
           field,
@@ -147,6 +177,7 @@ export function defineResource({
     required,
     searchFields,
     orderBy,
+    presentation,
     createSchema,
     updateSchema,
     paramsSchema,

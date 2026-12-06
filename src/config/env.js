@@ -4,6 +4,10 @@ const databaseConnectionLimit = Number.parseInt(
   process.env.DB_CONNECTION_LIMIT ?? "10",
   10,
 );
+const trustedProxyHopsValue = process.env.TRUST_PROXY_HOPS ?? "0";
+const trustedProxyHops = /^\d+$/.test(trustedProxyHopsValue)
+  ? Number(trustedProxyHopsValue)
+  : Number.NaN;
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("PORT must be an integer between 1 and 65535.");
@@ -21,9 +25,14 @@ if (!Number.isInteger(databaseConnectionLimit) || databaseConnectionLimit < 1) {
   throw new Error("DB_CONNECTION_LIMIT must be a positive integer.");
 }
 
+if (!Number.isInteger(trustedProxyHops) || trustedProxyHops < 0 || trustedProxyHops > 10) {
+  throw new Error("TRUST_PROXY_HOPS must be an integer between 0 and 10.");
+}
+
 export const config = Object.freeze({
   nodeEnv: process.env.NODE_ENV ?? "development",
   port,
+  trustedProxyHops,
   session: Object.freeze({
     secret: process.env.SESSION_SECRET,
     secureCookie: process.env.SESSION_SECURE_COOKIE === "true",
