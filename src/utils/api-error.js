@@ -78,6 +78,34 @@ export function mapDatabaseError(error) {
       if (error.message.includes("Lesson room")) {
         return new ApiError(409, "INVALID_ROOM", "A sala selecionada não existe ou está inativa.");
       }
+      if (error.message.includes("Calculated enrollment plan exceeds")) {
+        return new ApiError(
+          409,
+          "FINANCIAL_AMOUNT_EXCEEDS_LIMIT",
+          "O plano calculado excede o valor máximo suportado pelo registo financeiro.",
+        );
+      }
+      if (error.message.includes("Enrollment requires a configured class price")) {
+        return new ApiError(
+          409,
+          "FINANCIAL_PRICE_REQUIRED",
+          "A inscrição requer um preço de turma configurado.",
+        );
+      }
+      if (error.message.includes("Confirmed enrollment financial plans are frozen")) {
+        return new ApiError(
+          409,
+          "FINANCIAL_PLAN_FROZEN",
+          "O plano financeiro está congelado após a confirmação da inscrição.",
+        );
+      }
+      if (/financial|payment|receipt/i.test(error.message)) {
+        return new ApiError(
+          409,
+          "FINANCIAL_RULE_VIOLATION",
+          "A operação viola uma regra de integridade financeira.",
+        );
+      }
     }
     if (typeof error.message === "string" && (
       error.message.includes("administrator") ||

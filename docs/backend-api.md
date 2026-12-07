@@ -9,13 +9,29 @@ origin ou defina uma política CORS explícita antes de separar domínios.
 |---|---|---|
 | `GET` | `/api/auth/csrf` | Público; cria sessão e devolve `csrfToken`. |
 | `POST` | `/api/auth/login` | Público com CSRF; recebe `email`, `password`. |
+| `POST` | `/api/auth/login-status` | Público e read-only; recebe `email` e consulta o bloqueio para a origem atual, sem CSRF nem enumeração de contas. |
 | `POST` | `/api/auth/logout` | Sessão autenticada e CSRF. |
 | `GET` | `/api/auth/me` | Sessão autenticada. |
 
 O cliente deve guardar o token CSRF em memória e enviá-lo em `X-CSRF-Token` em
-todo `POST`, `PUT`, `PATCH` ou `DELETE`. O cookie de sessão é HttpOnly,
+todo pedido mutável `POST`, `PUT`, `PATCH` ou `DELETE`. A consulta read-only de
+estado do login não exige token. O cookie de sessão é HttpOnly,
 SameSite=Lax e Secure em produção. Login regenera o ID de sessão. O registo
 inicial de administrador é exclusivamente CLI: `npm run db:create-admin`.
+
+Por omissão, cinco autenticações falhadas para o mesmo par identidade-origem
+ativam um bloqueio de 15 minutos. Configure `LOGIN_FAILURE_LIMIT` e
+`LOGIN_LOCKOUT_MS` para alterar estes valores. O limite existente de 10 pedidos
+de login por IP em 15 minutos continua ativo como proteção adicional. Os
+identificadores persistidos são hashes HMAC e a origem usa `request.ip` do
+Express; configure `TRUST_PROXY_HOPS` apenas para a topologia de proxy confiável
+real. A migration `015_login_attempt_buckets.sql` é necessária.
+
+Durante o bloqueio, `/api/auth/login` devolve `429` com código
+`LOGIN_TEMPORARILY_LOCKED` e `error.details[0]` contendo `remaining_ms`,
+`unlock_at` e `duration_ms`. O endpoint `/api/auth/login-status` devolve
+`locked`, `remaining_ms`, `unlock_at` e `duration_ms`; a interface só permite
+retomar o login após uma resposta do servidor confirmar `locked: false`.
 
 ## Recursos académicos
 

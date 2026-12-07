@@ -224,6 +224,43 @@ test("conclusion transaction updates the enrollment and preserve academic histor
   assert.doesNotMatch(migration, /\bDELETE\s+FROM\s+(students|enrollments)\b/i);
 });
 
+test("financial migration is additive and protects plan and payment history", async () => {
+  const migration = await readFile(
+    new URL("../database/migrations/013_financial_management.sql", import.meta.url),
+    "utf8",
+  );
+  const statements = parseSqlStatements(migration);
+
+  assert.ok(statements.length >= 30);
+  for (const table of [
+    "financial_settings",
+    "enrollment_financial_plans",
+    "financial_installments",
+    "financial_payments",
+    "financial_allocations",
+    "financial_reversals",
+    "financial_receipts",
+    "financial_audit_log",
+  ]) {
+    assert.ok(
+      statements.some((statement) => statement.startsWith(`CREATE TABLE ${table} (`)),
+      `missing table ${table}`,
+    );
+  }
+  assert.match(migration, /MODIFY COLUMN price DECIMAL\(13,2\) UNSIGNED NOT NULL/);
+  assert.match(migration, /is_migration_backfill BOOLEAN NOT NULL DEFAULT FALSE/);
+  assert.match(migration, /is_migration_backfill[\s\S]*TRUE/);
+  assert.match(migration, /fk_enrollment_financial_plans_enrollment[\s\S]*ON UPDATE RESTRICT ON DELETE CASCADE/);
+  assert.match(migration, /fk_financial_installments_plan[\s\S]*ON UPDATE RESTRICT ON DELETE CASCADE/);
+  assert.match(migration, /Calculated enrollment plan exceeds the supported financial amount/);
+  assert.match(migration, /trg_enrollment_financial_plans_before_update/);
+  assert.match(migration, /trg_financial_payments_before_delete/);
+  assert.match(migration, /trg_financial_allocations_before_delete/);
+  assert.match(migration, /trg_financial_reversals_before_delete/);
+  assert.match(migration, /trg_financial_receipts_before_delete/);
+  assert.doesNotMatch(migration, /\bDROP\s+(TABLE|DATABASE)\b/i);
+});
+
 test("database version guard handles MariaDB compatibility prefixes", () => {
   assert.doesNotThrow(() =>
     assertSupportedServerVersion("5.5.5-10.11.8-MariaDB"),
@@ -233,4 +270,47 @@ test("database version guard handles MariaDB compatibility prefixes", () => {
     () => assertSupportedServerVersion("8.0.15"),
     /MySQL 8\.0\.16\+ or MariaDB 10\.6\+/,
   );
+});
+
+test("historical financial regularization preserves immutable snapshots and requires explicit permission", async () => {
+  const migration = await readFile(
+    new URL("../database/migrations/014_financial_backfill_regularization.sql", import.meta.url),
+    "utf8",
+  );
+  const service = await readFile(
+    new URL("../src/services/finance.service.js", import.meta.url),
+    "utf8",
+  );
+  const statements = parseSqlStatements(migration);
+
+  assert.ok(statements.length >= 10);
+  assert.match(migration, /CREATE TABLE financial_user_permissions/);
+  assert.match(service, /financial\.backfill\.regularize/);
+  assert.match(migration, /CREATE TABLE financial_plan_regularizations/);
+  assert.match(migration, /original_plan JSON NOT NULL/);
+  assert.match(migration, /original_installment JSON NOT NULL/);
+  assert.match(migration, /trg_financial_plan_regularizations_before_delete/);
+  assert.match(migration, /OLD\.is_migration_backfill = TRUE/);
+  assert.match(migration, /NEW\.is_migration_backfill = TRUE/);
+  assert.match(migration, /v_has_payments = 1 OR v_has_receipts = 1/);
+  assert.doesNotMatch(migration, /\bDROP\s+(TABLE|DATABASE)\b/i);
+});
+
+test("login lock migration stores keyed account and source hashes for persistent counters", async () => {
+  const migration = await readFile(
+    new URL("../database/migrations/015_login_attempt_buckets.sql", import.meta.url),
+    "utf8",
+  );
+  const statements = parseSqlStatements(migration);
+
+  assert.equal(statements.length, 1);
+  assert.match(migration, /CREATE TABLE login_attempt_buckets/);
+  assert.match(migration, /bucket_type ENUM\('account_source', 'source'\)/);
+  assert.match(migration, /identity_hash BINARY\(32\)/);
+  assert.match(migration, /source_hash BINARY\(32\)/);
+  assert.match(migration, /PRIMARY KEY \(bucket_type, identity_hash, source_hash\)/);
+  assert.match(migration, /attempt_count SMALLINT UNSIGNED/);
+  assert.match(migration, /locked_until_ms BIGINT UNSIGNED/);
+  assert.doesNotMatch(migration, /email|password|ip_address/i);
+  assert.doesNotMatch(migration, /DROP\s+(TABLE|DATABASE)/i);
 });

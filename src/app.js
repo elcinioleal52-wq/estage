@@ -9,6 +9,7 @@ import { createDashboardRouter } from "./routes/dashboard.routes.js";
 import { createUserRouter } from "./routes/user.routes.js";
 import { createCourseCurriculumRouter } from "./routes/course-curriculum.routes.js";
 import { createAcademicRouter } from "./routes/academic.routes.js";
+import { createFinanceRouter } from "./routes/finance.routes.js";
 import healthRouter from "./routes/health.routes.js";
 import { createResourceModule } from "./routes/resource.routes.js";
 import { resourceModules } from "./modules/index.js";
@@ -26,6 +27,7 @@ export function createApp({
   nodeEnv = config.nodeEnv,
   secureCookie = config.session.secureCookie,
   trustedProxyHops = config.trustedProxyHops,
+  loginLockOptions = {},
 }) {
   if (!sessionStore) {
     throw new Error("A persistent session store is required.");
@@ -89,12 +91,20 @@ export function createApp({
   app.use("/api/health", healthRouter);
   app.use(
     "/api/auth",
-    createAuthRouter(pool, cookieName, cookieSecure),
+    createAuthRouter(pool, cookieName, cookieSecure, {
+      identitySecret: sessionSecret,
+      limit: loginLockOptions.limit ?? config.auth.loginFailureLimit,
+      lockoutMs: loginLockOptions.lockoutMs ?? config.auth.loginLockoutMs,
+      sourceLimit: loginLockOptions.sourceLimit ?? 10,
+      sourceWindowMs: loginLockOptions.sourceWindowMs ?? 15 * 60 * 1000,
+      now: loginLockOptions.now,
+    }),
   );
   app.use("/api/dashboard", createDashboardRouter(pool));
   app.use("/api/users", createUserRouter(pool));
   app.use("/api/courses", createCourseCurriculumRouter(pool));
   app.use("/api/academic", createAcademicRouter(pool));
+  app.use("/api/finance", createFinanceRouter(pool));
   for (const module of resourceModules) {
     const resourceModule = createResourceModule(pool, module.definition);
     app.use(`/api/${module.path}`, resourceModule.router);

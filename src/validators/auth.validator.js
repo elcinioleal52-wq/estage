@@ -10,6 +10,10 @@ export const loginSchema = z
   })
   .strict();
 
+export const loginStatusSchema = z
+  .object({ email: z.string().trim().email().max(254) })
+  .strict();
+
 export const initialAdminSchema = z
   .object({
     email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),

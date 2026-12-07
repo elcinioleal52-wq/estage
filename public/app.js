@@ -73,13 +73,15 @@ const state = {
   csrfToken: null,
   user: null,
   loginMessage: "",
+  loginBlocked: false,
+  loginLockDialog: null,
   currentPage: null,
   pageData: [],
   pagination: { limit: 25, offset: 0, total: 0 },
   search: "",
   filter: "",
   loading: false,
-  moduleRequestId: 0,
+    moduleRequestId: 0,
   unreadNotifications: 0,
 };
 
@@ -638,6 +640,13 @@ const navGroups = [
     links: [
       { page: "users", label: "Utilizadores" },
       { page: "academic-settings", label: "Parâmetros académicos" },
+      { page: "financial-settings", label: "Configuração financeira" },
+    ],
+  },
+  {
+    title: "Financeiro",
+    links: [
+      { page: "finance", label: "Gestão financeira" },
     ],
   },
 ];
@@ -650,6 +659,8 @@ const pageTitles = {
   notifications: "Notificações",
   conclusion: "Conclusão do curso",
   "academic-settings": "Parâmetros académicos",
+  "financial-settings": "Configuração financeira",
+  finance: "Gestão financeira",
 };
 
 class ApiError extends Error {
@@ -777,10 +788,38 @@ async function loadCsrf() {
   state.csrfToken = payload.csrfToken;
 }
 
+const loginLockEmailKey = "estage.login-lock-email";
+
+function rememberedLoginEmail() {
+  try {
+    return sessionStorage.getItem(loginLockEmailKey) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberLoginEmail(email) {
+  try {
+    sessionStorage.setItem(loginLockEmailKey, email);
+  } catch {
+    // The server remains the source of truth when browser storage is unavailable.
+  }
+}
+
+function clearRememberedLoginEmail() {
+  try {
+    sessionStorage.removeItem(loginLockEmailKey);
+  } catch {
+    // The server remains the source of truth when browser storage is unavailable.
+  }
+}
+
 function renderLogin(errorMessage = "") {
   state.currentPage = "login";
+  state.loginBlocked = false;
   if (errorMessage) state.loginMessage = errorMessage;
   const message = state.loginMessage;
+  const savedEmail = rememberedLoginEmail();
   app.innerHTML = `
     <section class="login-screen">
       <aside class="login-story">
@@ -810,7 +849,7 @@ function renderLogin(errorMessage = "") {
         <form id="login-form">
           <div class="field">
             <label for="login-email">Email</label>
-            <input id="login-email" name="email" type="email" autocomplete="username" maxlength="254" placeholder="nome@exemplo.com" required>
+            <input id="login-email" name="email" type="email" autocomplete="username" maxlength="254" placeholder="nome@exemplo.com" value="${escapeHtml(savedEmail)}" required>
           </div>
           <div class="field">
             <label for="login-password">Palavra-passe</label>
@@ -823,30 +862,44 @@ function renderLogin(errorMessage = "") {
       </div>
     </section>`;
 
-  app.querySelector("#login-form").addEventListener("submit", handleLogin);
+  const form = app.querySelector("#login-form");
+  const emailInput = form.querySelector("#login-email");
+  form.addEventListener("submit", handleLogin);
+  emailInput.addEventListener("blur", () => {
+    if (emailInput.validity.valid) void checkLoginLock(emailInput.value);
+  });
+  if (savedEmail) void checkLoginLock(savedEmail);
 }
 
 async function handleLogin(event) {
   event.preventDefault();
+  if (state.loginBlocked) return;
   state.loginMessage = "";
   const form = event.currentTarget;
   const button = form.querySelector("button[type=submit]");
   const error = app.querySelector(".login-error");
+  const values = new FormData(form);
+  const email = String(values.get("email") ?? "").trim();
   button.disabled = true;
   button.innerHTML =
     '<span class="spinner" aria-hidden="true"></span> A validar…';
   error.classList.remove("visible");
   try {
-    const values = new FormData(form);
+    rememberLoginEmail(email);
     const payload = await api.request("/auth/login", {
       method: "POST",
-      body: { email: values.get("email"), password: values.get("password") },
+      body: { email, password: values.get("password") },
     });
+    clearRememberedLoginEmail();
     state.user = payload.user;
     state.csrfToken = payload.csrfToken;
     location.hash = "#/dashboard";
     await renderRoute();
   } catch (requestError) {
+    if (requestError.code === "LOGIN_TEMPORARILY_LOCKED") {
+      await showLoginLockDialog(email, requestError.details?.[0] ?? {});
+      return;
+    }
     error.textContent = requestError.message;
     error.classList.add("visible");
     button.disabled = false;
@@ -854,6 +907,168 @@ async function handleLogin(event) {
   } finally {
     form.querySelector("#login-password").value = "";
   }
+}
+
+async function checkLoginLock(email) {
+  if (!email || state.loginLockDialog || state.loginBlocked) return;
+  try {
+    const status = await api.request("/auth/login-status", {
+      method: "POST",
+      body: { email },
+    });
+    if (status.locked) await showLoginLockDialog(email, status);
+    else clearRememberedLoginEmail();
+  } catch {
+    // Login remains available; only a server response can establish a lock.
+  }
+}
+
+function loginLockCountdown(milliseconds) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (value) => String(value).padStart(2, "0");
+  return hours > 0
+    ? `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+    : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+async function showLoginLockDialog(email, initialStatus) {
+  if (state.loginLockDialog) {
+    state.loginLockDialog.updateLockStatus(initialStatus);
+    return;
+  }
+
+  const form = app.querySelector("#login-form");
+  if (form) {
+    form.querySelectorAll("input, button").forEach((control) => {
+      control.disabled = true;
+    });
+  }
+  state.loginBlocked = true;
+  rememberLoginEmail(email);
+
+  const dialog = document.createElement("dialog");
+  dialog.className = "login-lock-dialog";
+  dialog.setAttribute("aria-labelledby", "login-lock-title");
+  dialog.setAttribute("aria-describedby", "login-lock-message");
+  dialog.innerHTML = `<section class="login-lock-card">
+    <span class="eyebrow">Segurança da conta</span>
+    <h2 id="login-lock-title" tabindex="-1">Acesso temporariamente bloqueado</h2>
+    <p id="login-lock-message">Foram detetadas várias tentativas sem sucesso. Será possível tentar novamente após o fim do bloqueio.</p>
+    <div class="login-lock-clock" aria-label="Tempo restante">
+      <output id="login-lock-countdown" aria-live="off">15:00</output>
+      <span>até poder tentar novamente</span>
+    </div>
+    <progress id="login-lock-progress" max="100" value="100" aria-label="Tempo restante do bloqueio"></progress>
+    <p id="login-lock-status" class="login-lock-status" role="status" aria-live="polite">A aguardar confirmação do servidor.</p>
+    <button id="login-lock-retry" class="button button-quiet" type="button" hidden>Verificar novamente</button>
+    <button id="login-lock-return" class="button button-primary button-block" type="button" disabled>Voltar ao início de sessão</button>
+  </section>`;
+  document.body.append(dialog);
+
+  const countdown = dialog.querySelector("#login-lock-countdown");
+  const progress = dialog.querySelector("#login-lock-progress");
+  const statusMessage = dialog.querySelector("#login-lock-status");
+  const retryButton = dialog.querySelector("#login-lock-retry");
+  const returnButton = dialog.querySelector("#login-lock-return");
+  let timer;
+  let retryTimer;
+  let checking = false;
+  let serverRemaining = 0;
+  let duration = 0;
+  let startedAt = 0;
+
+  function clearTimers() {
+    window.clearInterval(timer);
+    window.clearTimeout(retryTimer);
+  }
+
+  function updateLockStatus(lockStatus) {
+    clearTimers();
+    serverRemaining = Math.max(0, Number(lockStatus.remaining_ms) || 0);
+    duration = Math.max(serverRemaining, Number(lockStatus.duration_ms) || serverRemaining || 1);
+    startedAt = performance.now();
+    checking = false;
+    retryButton.hidden = true;
+    statusMessage.textContent = "A aguardar confirmação do servidor.";
+    returnButton.disabled = true;
+    const updateDisplay = () => {
+      const remaining = Math.max(0, serverRemaining - (performance.now() - startedAt));
+      countdown.textContent = loginLockCountdown(remaining);
+      const percentage = Math.max(0, Math.min(100, (remaining / duration) * 100));
+      progress.value = percentage;
+      progress.setAttribute("aria-valuenow", String(Math.round(percentage)));
+      if (remaining <= 0) {
+        window.clearInterval(timer);
+        void confirmUnlock();
+      }
+    };
+    updateDisplay();
+    timer = window.setInterval(updateDisplay, 250);
+  }
+
+  async function confirmUnlock() {
+    if (checking) return;
+    checking = true;
+    retryButton.disabled = true;
+    try {
+      const latestStatus = await api.request("/auth/login-status", {
+        method: "POST",
+        body: { email },
+      });
+      if (latestStatus.locked) {
+        updateLockStatus(latestStatus);
+        return;
+      }
+      clearTimers();
+      state.loginBlocked = false;
+      clearRememberedLoginEmail();
+      countdown.textContent = "00:00";
+      progress.value = 0;
+      progress.setAttribute("aria-valuenow", "0");
+      statusMessage.textContent = "O servidor confirmou o fim do bloqueio. Pode voltar ao início de sessão.";
+      retryButton.hidden = true;
+      returnButton.disabled = false;
+    } catch {
+      checking = false;
+      retryButton.disabled = false;
+      retryButton.hidden = false;
+      statusMessage.textContent = "Não foi possível confirmar o desbloqueio. Mantenha esta janela aberta e tente verificar novamente.";
+      retryTimer = window.setTimeout(() => void confirmUnlock(), 5000);
+    }
+  }
+
+  function preventLockedClose(event) {
+    event.preventDefault();
+  }
+
+  dialog.addEventListener("cancel", preventLockedClose);
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog && state.loginBlocked) event.preventDefault();
+  });
+  retryButton.addEventListener("click", () => {
+    window.clearTimeout(retryTimer);
+    void confirmUnlock();
+  });
+  returnButton.addEventListener("click", () => {
+    if (returnButton.disabled) return;
+    dialog.close();
+    dialog.remove();
+    state.loginLockDialog = null;
+    form?.querySelectorAll("input, button").forEach((control) => {
+      control.disabled = false;
+    });
+    const submitButton = form?.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.textContent = "Entrar na plataforma";
+    form?.querySelector("#login-email")?.focus();
+  });
+  dialog.updateLockStatus = updateLockStatus;
+  state.loginLockDialog = dialog;
+  dialog.showModal();
+  dialog.querySelector("#login-lock-title").focus();
+  updateLockStatus(initialStatus);
 }
 
 function renderShell(activePage, content) {
@@ -866,6 +1081,10 @@ function renderShell(activePage, content) {
         if (link.page === "users") return state.user?.role === "admin";
         if (link.page === "academic-settings")
           return state.user?.role === "admin";
+        if (link.page === "financial-settings")
+          return state.user?.role === "admin";
+        if (link.page === "finance")
+          return state.user?.role === "institution_staff";
         if (state.user?.role === "institution_staff")
           return link.page !== "users";
         if (state.user?.role === "trainer") {
@@ -1057,6 +1276,13 @@ async function renderRoute() {
     location.hash = "#/dashboard";
     return renderRoute();
   }
+  if (
+    (requested === "finance" && state.user.role !== "institution_staff") ||
+    (requested === "financial-settings" && state.user.role !== "admin")
+  ) {
+    location.hash = "#/dashboard";
+    return renderRoute();
+  }
   // Learners are consulted from their class/enrollment context, never from a
   // standalone people-management area.
   if (requested === "students") {
@@ -1084,6 +1310,10 @@ async function renderRoute() {
   if (requested === "conclusion") return renderConclusionPage();
   if (requested === "academic-settings" && state.user.role === "admin")
     return renderAcademicSettingsPage();
+  if (requested === "financial-settings" && state.user.role === "admin")
+    return renderFinancialSettingsPage();
+  if (requested === "finance" && state.user.role === "institution_staff")
+    return renderFinancePage();
   if (requested === "dashboard") return renderDashboard();
   if (modules[requested]) return renderModule(requested);
   location.hash = "#/dashboard";
@@ -2375,6 +2605,532 @@ async function renderAcademicSettingsPage() {
           await renderAcademicSettingsPage();
         } catch (error) {
           showToast(error.message, "error");
+          button.disabled = false;
+        }
+      });
+    });
+  } catch (error) {
+    target.innerHTML = errorMarkup(error.message);
+  }
+}
+
+function formatFinanceAmount(value) {
+  const amount = Number(value);
+  return `${amount.toLocaleString("pt-AO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} Kz`;
+}
+
+function financeReportQuery() {
+  const form = app.querySelector("#finance-report-filters");
+  if (!form) return {};
+  return Object.fromEntries(
+    ["course_id", "class_id", "enrollment_id", "from", "to"]
+      .map((key) => [key, form.elements.namedItem(key).value])
+      .filter(([, value]) => value),
+  );
+}
+
+function financeExportUrl(extension) {
+  const query = new URLSearchParams(financeReportQuery());
+  const suffix = query.size ? `?${query}` : "";
+  return `/api/finance/reports.${extension}${suffix}`;
+}
+
+async function loadFinanceReport() {
+  const target = app.querySelector("#finance-report-content");
+  if (!target) return;
+  app.querySelector("#finance-export-pdf").href = financeExportUrl("pdf");
+  app.querySelector("#finance-export-xlsx").href = financeExportUrl("xlsx");
+  target.innerHTML = loadingMarkup();
+  try {
+    const report = await api.request("/finance/reports", {
+      query: financeReportQuery(),
+    });
+    target.innerHTML = `<div class="finance-summary-grid">
+      <article><span>Total previsto</span><strong>${formatFinanceAmount(report.summary.total_planned)}</strong></article>
+      <article><span>Total recebido</span><strong>${formatFinanceAmount(report.summary.total_received)}</strong></article>
+      <article><span>Saldo em dívida</span><strong>${formatFinanceAmount(report.summary.balance)}</strong></article>
+      <article><span>Recebido no período</span><strong>${formatFinanceAmount(report.summary.received_in_period)}</strong></article>
+    </div>
+    <div class="table-wrap"><table><thead><tr>
+      <th>Formando / inscrição</th><th>Curso</th><th>Turma</th><th>Prestações</th>
+      <th>Previsto</th><th>Recebido</th><th>Em dívida</th><th>Situação</th><th></th>
+    </tr></thead><tbody>${report.data.map((row) => `<tr>
+      <td>${escapeHtml(row.student_name)}<small class="finance-subline">Inscrição ${escapeHtml(row.enrollment_id)}${row.is_migration_backfill ? " · plano legado sem preço histórico" : ""}</small></td>
+      <td>${escapeHtml(row.course_name)}</td><td>${escapeHtml(row.class_name)}</td>
+      <td>${row.settled_installments} liquidadas · ${row.partial_installments} parciais · ${row.pending_installments} pendentes</td>
+      <td>${formatFinanceAmount(row.total_planned)}</td><td>${formatFinanceAmount(row.total_received)}</td>
+      <td>${formatFinanceAmount(row.balance)}</td><td>${escapeHtml(row.enrollment_status)}</td>
+      <td><button class="button button-quiet" type="button" data-finance-enrollment="${escapeHtml(row.enrollment_id)}">Detalhes</button></td>
+    </tr>`).join("") || '<tr><td colspan="9">Sem inscrições financeiras para os filtros selecionados.</td></tr>'}</tbody></table></div>
+    <p class="finance-note">Não existem datas de vencimento configuradas; as prestações não são classificadas como vencidas.</p>`;
+    target.querySelectorAll("[data-finance-enrollment]").forEach((button) => {
+      button.addEventListener("click", () => openEnrollmentFinance(button.dataset.financeEnrollment));
+    });
+  } catch (error) {
+    target.innerHTML = errorMarkup(error.message);
+    target.querySelector("[data-action=retry]")?.addEventListener("click", loadFinanceReport);
+  }
+}
+
+async function loadFinanceClasses() {
+  const target = app.querySelector("#finance-class-prices");
+  if (!target) return;
+  target.innerHTML = loadingMarkup();
+  try {
+    const result = await api.request("/finance/classes");
+    target.innerHTML = `<div class="table-wrap"><table><thead><tr>
+      <th>Curso</th><th>Turma</th><th>Período</th><th>Preço aplicável (Kz)</th><th>Alterar preço</th>
+    </tr></thead><tbody>${result.data.map((row) => `<tr>
+      <td>${escapeHtml(row.course_name)}</td><td>${escapeHtml(row.name)}</td>
+      <td>${escapeHtml(row.starts_on)} – ${escapeHtml(row.ends_on)}</td>
+      <td>${formatFinanceAmount(row.price)}</td><td><form class="finance-price-form" data-class-price="${escapeHtml(row.id)}">
+        <label class="sr-only" for="finance-price-${escapeHtml(row.id)}">Novo preço de ${escapeHtml(row.name)}</label>
+        <input id="finance-price-${escapeHtml(row.id)}" name="price" type="number" min="0" step="0.01" required value="${escapeHtml(row.price)}">
+        <input name="reason" type="text" minlength="3" maxlength="1000" required placeholder="Motivo da alteração" aria-label="Motivo da alteração do preço">
+        <button class="button button-quiet" type="submit">Guardar</button>
+      </form></td>
+    </tr>`).join("") || '<tr><td colspan="5">Ainda não existem turmas.</td></tr>'}</tbody></table></div>`;
+    target.querySelectorAll("[data-class-price]").forEach((form) => {
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const submit = form.querySelector('button[type="submit"]');
+        submit.disabled = true;
+        try {
+          await api.request(`/finance/classes/${form.dataset.classPrice}/price`, {
+            method: "PATCH",
+            body: {
+              price: form.elements.namedItem("price").value,
+              reason: form.elements.namedItem("reason").value,
+            },
+          });
+          showToast("Preço da turma atualizado; os planos existentes foram preservados.");
+          await loadFinanceClasses();
+        } catch (error) {
+          showToast(error.message, "error");
+          submit.disabled = false;
+        }
+      });
+    });
+  } catch (error) {
+    target.innerHTML = errorMarkup(error.message);
+  }
+}
+
+async function loadHistoricalFinancePlans() {
+  const target = app.querySelector("#finance-historical-plans");
+  if (!target) return;
+  target.innerHTML = loadingMarkup();
+  try {
+    const result = await api.request("/finance/historical-plans");
+    target.innerHTML = result.data.map((item) => {
+      const stateLabel = item.status === "regularized"
+        ? "Regularizado"
+        : item.status === "blocked_existing_activity"
+          ? "Bloqueado: existem pagamentos ou recibos"
+          : "Pendente";
+      const regularization = item.regularization
+        ? `<p>Valor confirmado: <strong>${formatFinanceAmount(item.regularization.confirmed_amount)}</strong> · confirmado por ${escapeHtml(item.regularization.authorized_by)} em ${escapeHtml(formatDateTime(item.regularization.applied_at))}</p>
+          <p>Origem: ${escapeHtml(item.regularization.information_source)}</p>
+          <p>Motivo: ${escapeHtml(item.regularization.reason)}</p>`
+        : "";
+      const action = item.status !== "pending"
+        ? ""
+        : item.can_regularize
+          ? `<form class="finance-regularization-form" data-regularize-backfill="${escapeHtml(item.enrollment_id)}">
+              <p>O valor abaixo será tratado como valor total confirmado e formará um plano de uma prestação, sem acréscimo. Não são criadas datas de vencimento.</p>
+              <label class="field"><span>Valor confirmado pela instituição (Kz)</span><input name="confirmed_amount" type="number" min="0" step="0.01" required></label>
+              <label class="field"><span>Origem da informação de confirmação</span><input name="information_source" minlength="3" maxlength="1000" required></label>
+              <label class="field"><span>Motivo</span><input name="reason" minlength="3" maxlength="1000" required></label>
+              <button class="button button-primary" type="submit">Rever e confirmar regularização</button>
+            </form>`
+          : '<p class="finance-note">Operação bloqueada: esta conta não tem a concessão explícita da permissão `financial.backfill.regularize`. A instituição ainda tem de definir quem pode concedê-la.</p>';
+      const blocked = item.status === "blocked_existing_activity"
+        ? '<p class="finance-note">O plano tem pagamentos ou recibos associados. O histórico não foi removido nem transferido; regularização bloqueada até existir um procedimento institucional para essa atividade.</p>'
+        : "";
+      return `<article class="finance-backfill-card" data-backfill-status="${escapeHtml(item.status)}">
+        <div class="finance-backfill-heading"><div><strong>${escapeHtml(item.student_name)}</strong><span>Inscrição ${escapeHtml(item.enrollment_id)} · ${escapeHtml(item.course_name)} · ${escapeHtml(item.class_name)}</span></div><b>${stateLabel}</b></div>
+        <p class="finance-note">${escapeHtml(item.placeholder)}</p>
+        ${blocked}${regularization}${action}
+        <button class="button button-quiet" type="button" data-finance-enrollment="${escapeHtml(item.enrollment_id)}">Consultar plano e histórico</button>
+      </article>`;
+    }).join("") || '<p>Não existem planos históricos pendentes de regularização.</p>';
+    target.querySelectorAll("[data-finance-enrollment]").forEach((button) => {
+      button.addEventListener("click", () => openEnrollmentFinance(button.dataset.financeEnrollment));
+    });
+    target.querySelectorAll("[data-regularize-backfill]").forEach((form) => {
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const confirmedAmount = form.elements.namedItem("confirmed_amount").value;
+        const informationSource = form.elements.namedItem("information_source").value;
+        const reason = form.elements.namedItem("reason").value;
+        if (!window.confirm(
+          `Confirma a regularização da inscrição ${form.dataset.regularizeBackfill} com valor total ${formatFinanceAmount(confirmedAmount)}, uma prestação e sem acréscimo? O plano placeholder será preservado no histórico.`,
+        )) return;
+        const submit = form.querySelector('button[type="submit"]');
+        submit.disabled = true;
+        try {
+          await api.request(
+            `/finance/historical-plans/${form.dataset.regularizeBackfill}/regularization`,
+            {
+              method: "POST",
+              body: {
+                confirmed_amount: confirmedAmount,
+                information_source: informationSource,
+                reason,
+              },
+            },
+          );
+          showToast("Plano histórico regularizado; o placeholder e os valores anteriores foram preservados no histórico.");
+          await Promise.all([loadHistoricalFinancePlans(), loadFinanceReport()]);
+        } catch (error) {
+          showToast(error.message, "error");
+          submit.disabled = false;
+        }
+      });
+    });
+  } catch (error) {
+    target.innerHTML = errorMarkup(error.message);
+    target.querySelector("[data-action=retry]")?.addEventListener("click", loadHistoricalFinancePlans);
+  }
+}
+
+async function renderFinancePage() {
+  state.currentPage = "finance";
+  renderShell(
+    "finance",
+    `${workflowHeading(
+      "Gestão financeira",
+      "Consulte planos por inscrição, registe pagamentos com distribuição explícita e acompanhe o histórico.",
+      '<div class="heading-actions"><a class="button button-quiet" id="finance-export-pdf" href="/api/finance/reports.pdf">Exportar PDF</a><a class="button button-quiet" id="finance-export-xlsx" href="/api/finance/reports.xlsx">Exportar XLSX</a></div>',
+    )}
+    <section class="panel workflow-panel">
+      <div class="panel-heading"><div><span class="eyebrow">Consulta</span><h2>Saldos por inscrição</h2></div><button class="button button-quiet" id="finance-refresh" type="button">↻ Atualizar</button></div>
+      <form class="finance-filters" id="finance-report-filters">
+        <label class="field"><span>Curso</span><select name="course_id"><option value="">Todos</option></select></label>
+        <label class="field"><span>Turma</span><select name="class_id"><option value="">Todas</option></select></label>
+        <label class="field"><span>Inscrição</span><input name="enrollment_id" inputmode="numeric" pattern="[1-9][0-9]*"></label>
+        <label class="field"><span>Pagamento desde</span><input name="from" type="date"></label>
+        <label class="field"><span>Pagamento até</span><input name="to" type="date"></label>
+        <button class="button button-primary" type="submit">Aplicar filtros</button>
+      </form>
+      <div id="finance-report-content">${loadingMarkup()}</div>
+    </section>
+    <section class="panel workflow-panel">
+      <div class="panel-heading"><div><span class="eyebrow">Dados históricos</span><h2>Planos históricos de backfill</h2><p>Placeholders não são considerados dívida nem prova de pagamento. Planos com pagamentos ou recibos ficam bloqueados para análise institucional.</p></div></div>
+      <div id="finance-historical-plans">${loadingMarkup()}</div>
+    </section>
+    <section class="panel workflow-panel">
+      <div class="panel-heading"><div><span class="eyebrow">Preços</span><h2>Preços por turma</h2><p>Uma alteração afeta apenas novas inscrições.</p></div></div>
+      <div id="finance-class-prices">${loadingMarkup()}</div>
+    </section>`,
+  );
+  const form = app.querySelector("#finance-report-filters");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await loadFinanceReport();
+  });
+  app.querySelector("#finance-refresh").addEventListener("click", async () => {
+    await Promise.all([loadFinanceReport(), loadFinanceClasses(), loadHistoricalFinancePlans()]);
+  });
+  const [classes] = await Promise.all([
+    api.request("/finance/classes"),
+    loadFinanceClasses(),
+    loadHistoricalFinancePlans(),
+  ]);
+  const courses = new Map(classes.data.map((row) => [row.course_id, row.course_name]));
+  for (const [id, name] of courses) {
+    form.elements.namedItem("course_id").add(new Option(name, id));
+  }
+  for (const row of classes.data) {
+    form.elements.namedItem("class_id").add(new Option(`${row.name} · ${row.course_name}`, row.id));
+  }
+  await loadFinanceReport();
+}
+
+async function openEnrollmentFinance(enrollmentId) {
+  try {
+    const details = await api.request(`/finance/enrollments/${enrollmentId}`);
+    const dialog = document.createElement("dialog");
+    dialog.className = "finance-dialog";
+    const enrollment = details.enrollment;
+    const plan = details.plan;
+    if (plan.is_unregularized_backfill) {
+      dialog.innerHTML = `<div class="finance-dialog-card">
+        <div class="panel-heading"><div><span class="eyebrow">Inscrição ${escapeHtml(enrollment.id)}</span>
+          <h2>${escapeHtml(enrollment.student_name)}</h2>
+          <p>${escapeHtml(enrollment.course_name)} · ${escapeHtml(enrollment.class_name)}</p></div>
+          <button class="close-button" type="button" aria-label="Fechar">×</button></div>
+        <div class="finance-summary-grid">
+          <article><span>Preço histórico</span><strong>Não confirmado</strong></article>
+          <article><span>Total do plano</span><strong>Não confirmado</strong></article>
+          <article><span>Pagamentos registados</span><strong>${plan.total_received === null ? "Não apurado" : formatFinanceAmount(plan.total_received)}</strong></article>
+          <article><span>Saldo em dívida</span><strong>Não apurado</strong></article>
+        </div>
+        <p class="finance-note">Placeholder técnico de backfill: 0,00 Kz. Este valor não representa preço confirmado nem dívida. Não é possível registar pagamentos, alterar o plano ou inferir o montante em falta antes da confirmação institucional.</p>
+        <h3>Registos de pagamento existentes</h3>
+        <div class="finance-payment-history">${details.payments.map((payment) => `<article class="finance-history-card">
+          <div><strong>${formatFinanceAmount(payment.amount)}</strong><span>${escapeHtml(formatDateTime(payment.paid_at))} · registado por ${escapeHtml(payment.recorded_by)} · ${payment.status === "reversed" ? "Revertido" : "Registado"}</span></div>
+          ${payment.receipt ? `<a class="button button-quiet" href="/api/finance/receipts/${escapeHtml(payment.receipt.id)}/pdf" target="_blank" rel="noopener">Recibo ${escapeHtml(payment.receipt.receipt_number)} (PDF)</a>` : ""}
+        </article>`).join("") || "<p>Não existem pagamentos registados.</p>"}</div>
+        <h3>Recibos existentes</h3>
+        <div class="finance-payment-history">${details.receipts.map((receipt) => `<article class="finance-history-card">
+          <div><strong>${escapeHtml(receipt.receipt_number)}</strong><span>${formatFinanceAmount(receipt.amount)} · ${escapeHtml(formatDateTime(receipt.paid_at))}</span></div>
+          <a class="button button-quiet" href="/api/finance/receipts/${escapeHtml(receipt.id)}/pdf" target="_blank" rel="noopener">Consultar recibo (PDF)</a>
+        </article>`).join("") || "<p>Não existem recibos emitidos.</p>"}</div>
+        <h3>Histórico de alterações</h3>
+        <ol class="finance-audit-list">${details.history.map((entry) => `<li>
+          <strong>${escapeHtml(entry.event_type)}</strong><span>${escapeHtml(formatDateTime(entry.created_at))}${entry.actor_user_id ? ` · responsável ${escapeHtml(entry.actor_user_id)}` : " · sistema"}</span>
+          ${entry.reason ? `<p>Motivo: ${escapeHtml(entry.reason)}</p>` : ""}
+          ${entry.previous_values ? `<pre>${escapeHtml(JSON.stringify(entry.previous_values))}</pre>` : ""}
+          ${entry.new_values ? `<pre>${escapeHtml(JSON.stringify(entry.new_values))}</pre>` : ""}
+        </li>`).join("") || "<li>Sem alterações registadas.</li>"}</ol>
+      </div>`;
+      document.body.append(dialog);
+      dialog.addEventListener("close", () => dialog.remove(), { once: true });
+      dialog.querySelector(".close-button").addEventListener("click", () => dialog.close());
+      dialog.addEventListener("click", (event) => {
+        if (event.target === dialog) dialog.close();
+      });
+      dialog.showModal();
+      return;
+    }
+    dialog.innerHTML = `<div class="finance-dialog-card">
+      <div class="panel-heading"><div><span class="eyebrow">Inscrição ${escapeHtml(enrollment.id)}</span>
+        <h2>${escapeHtml(enrollment.student_name)}</h2>
+        <p>${escapeHtml(enrollment.course_name)} · ${escapeHtml(enrollment.class_name)}</p></div>
+        <button class="close-button" type="button" aria-label="Fechar">×</button></div>
+      <div class="finance-summary-grid">
+        <article><span>Preço base capturado</span><strong>${formatFinanceAmount(plan.base_price)}</strong></article>
+        <article><span>Total do plano</span><strong>${formatFinanceAmount(plan.total_amount)}</strong></article>
+        <article><span>Recebido</span><strong>${formatFinanceAmount(plan.total_received)}</strong></article>
+        <article><span>Em dívida</span><strong>${formatFinanceAmount(plan.balance)}</strong></article>
+      </div>
+      <p class="finance-note">Acréscimo capturado: ${escapeHtml(plan.installment_rate_percentage)}% por prestação · limite efetivo: ${plan.effective_installment_limit}. ${escapeHtml(details.allocation_note)}</p>
+      ${plan.is_migration_backfill ? '<p class="finance-note">Plano legado criado sem histórico de preços financeiros. O valor importado é 0,00 Kz e não representa um preço histórico confirmado.</p>' : ""}
+      ${plan.frozen ? '<p class="finance-note">Plano congelado após confirmação da inscrição.</p>' : `<form class="finance-plan-form" id="finance-plan-form">
+        <h3>Ajustar plano antes da confirmação</h3>
+        <label class="field"><span>Número de prestações</span><input name="installment_count" type="number" min="1" max="${plan.effective_installment_limit}" value="${plan.installment_count}" required></label>
+        <label class="field"><span>Motivo</span><input name="reason" minlength="3" maxlength="1000" required></label>
+        <button class="button button-quiet" type="submit">Atualizar plano</button>
+      </form>`}
+      <h3>Prestações</h3>
+      <div class="table-wrap"><table><thead><tr><th>N.º</th><th>Valor</th><th>Pago</th><th>Em dívida</th><th>Estado</th><th>Alocar agora</th></tr></thead>
+      <tbody>${plan.installments.map((installment) => `<tr>
+        <td>${installment.installment_number}</td><td>${formatFinanceAmount(installment.amount)}</td>
+        <td>${formatFinanceAmount(installment.paid_amount)}</td><td>${formatFinanceAmount(installment.balance)}</td>
+        <td>${installment.status === "settled" ? "Liquidada" : installment.status === "partially_paid" ? "Parcial" : "Pendente"}</td>
+        <td><input class="finance-allocation-input" data-installment-id="${escapeHtml(installment.id)}" data-installment-balance="${escapeHtml(installment.balance)}" type="number" min="0" max="${escapeHtml(installment.balance)}" step="0.01" value="0.00" aria-label="Alocação para prestação ${installment.installment_number}"></td>
+      </tr>`).join("")}</tbody></table></div>
+      <form id="finance-payment-form" class="finance-payment-form">
+        <h3>Registar pagamento</h3>
+        <p>Distribua o valor por uma ou mais prestações. O total recebido será a soma das alocações e só será guardado após esta confirmação.</p>
+        <label class="field"><span>Total a receber (Kz)</span><input name="amount" type="number" min="0.01" step="0.01" value="0.00" readonly required></label>
+        <label class="field"><span>Data do pagamento (opcional)</span><input name="paid_at" type="datetime-local"></label>
+        <button class="button button-primary" type="submit">Confirmar pagamento e distribuição</button>
+      </form>
+      <h3>Pagamentos e reversões</h3>
+      <div class="finance-payment-history">${details.payments.map((payment) => `<article class="finance-history-card">
+        <div><strong>${formatFinanceAmount(payment.amount)}</strong><span>${escapeHtml(formatDateTime(payment.paid_at))} · ${payment.status === "reversed" ? "Revertido" : "Registado por " + escapeHtml(payment.recorded_by)}</span></div>
+        <p>${payment.allocations.map((allocation) => `Prestação ${allocation.installment_number}: ${formatFinanceAmount(allocation.amount)}`).join(" · ")}</p>
+        ${payment.reversal ? `<p>Reversão: ${escapeHtml(payment.reversal.reason)} · ${escapeHtml(formatDateTime(payment.reversal.reversed_at))}</p>` : `<form class="finance-reversal-form" data-reverse-payment="${escapeHtml(payment.id)}">
+          <label class="field"><span>Motivo da reversão</span><input name="reason" minlength="3" maxlength="1000" required></label>
+          <button class="button button-danger" type="submit">Reverter pagamento</button>
+        </form>`}
+        ${payment.receipt
+          ? `<a class="button button-quiet" href="/api/finance/receipts/${escapeHtml(payment.receipt.id)}/pdf" target="_blank" rel="noopener">Recibo ${escapeHtml(payment.receipt.receipt_number)} (PDF)</a>`
+          : payment.status !== "reversed"
+            ? `<button class="button button-quiet" type="button" data-issue-receipt="${escapeHtml(payment.id)}">Emitir recibo</button>`
+            : ""}
+      </article>`).join("") || '<p>Ainda não existem pagamentos registados.</p>'}</div>
+      <h3>Histórico de alterações</h3>
+      <ol class="finance-audit-list">${details.history.map((entry) => `<li>
+        <strong>${escapeHtml(entry.event_type)}</strong><span>${escapeHtml(formatDateTime(entry.created_at))}${entry.actor_user_id ? ` · responsável ${escapeHtml(entry.actor_user_id)}` : " · sistema"}</span>
+        ${entry.reason ? `<p>Motivo: ${escapeHtml(entry.reason)}</p>` : ""}
+        ${entry.previous_values ? `<pre>${escapeHtml(JSON.stringify(entry.previous_values))}</pre>` : ""}
+        ${entry.new_values ? `<pre>${escapeHtml(JSON.stringify(entry.new_values))}</pre>` : ""}
+      </li>`).join("")}</ol>
+    </div>`;
+    document.body.append(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.querySelector(".close-button").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    dialog.querySelectorAll(".finance-allocation-input").forEach((input) => {
+      input.addEventListener("input", () => {
+        const total = [...dialog.querySelectorAll(".finance-allocation-input")]
+          .reduce((sum, item) => sum + Number(item.value || 0), 0);
+        dialog.querySelector('#finance-payment-form [name="amount"]').value = total.toFixed(2);
+      });
+    });
+    dialog.querySelector("#finance-payment-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const submit = form.querySelector('button[type="submit"]');
+      const allocations = [...dialog.querySelectorAll(".finance-allocation-input")]
+        .map((input) => ({ installment_id: input.dataset.installmentId, amount: input.value }))
+        .filter((allocation) => Number(allocation.amount) > 0);
+      if (allocations.length === 0) {
+        showToast("Indique a distribuição do pagamento pelas prestações.", "error");
+        return;
+      }
+      submit.disabled = true;
+      try {
+        const paidAt = form.elements.namedItem("paid_at").value;
+        const payment = await api.request(`/finance/enrollments/${enrollmentId}/payments`, {
+          method: "POST",
+          body: {
+            idempotency_key: crypto.randomUUID(),
+            amount: form.elements.namedItem("amount").value,
+            paid_at: paidAt || undefined,
+            allocations,
+          },
+        });
+        showToast(`Pagamento ${payment.id} registado com distribuição confirmada.`);
+        dialog.close();
+        await Promise.all([loadFinanceReport(), openEnrollmentFinance(enrollmentId)]);
+      } catch (error) {
+        showToast(error.message, "error");
+        submit.disabled = false;
+      }
+    });
+    dialog.querySelector("#finance-plan-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('button[type="submit"]');
+      button.disabled = true;
+      try {
+        await api.request(`/finance/enrollments/${enrollmentId}/plan`, {
+          method: "PUT",
+          body: {
+            installment_count: Number(form.elements.namedItem("installment_count").value),
+            reason: form.elements.namedItem("reason").value,
+          },
+        });
+        showToast("Plano financeiro atualizado.");
+        dialog.close();
+        await Promise.all([loadFinanceReport(), openEnrollmentFinance(enrollmentId)]);
+      } catch (error) {
+        showToast(error.message, "error");
+        button.disabled = false;
+      }
+    });
+    dialog.querySelectorAll("[data-issue-receipt]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await api.request(`/finance/payments/${button.dataset.issueReceipt}/receipt`, { method: "POST" });
+          showToast("Recibo emitido sem criar um novo pagamento.");
+          dialog.close();
+          await openEnrollmentFinance(enrollmentId);
+        } catch (error) {
+          showToast(error.message, "error");
+          button.disabled = false;
+        }
+      });
+    });
+    dialog.querySelectorAll("[data-reverse-payment]").forEach((form) => {
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const reason = form.elements.namedItem("reason").value;
+        if (!window.confirm("A reversão preserva o pagamento e restaura os saldos alocados. Continuar?")) return;
+        const button = form.querySelector('button[type="submit"]');
+        button.disabled = true;
+        try {
+          await api.request(`/finance/payments/${form.dataset.reversePayment}/reversal`, {
+            method: "POST",
+            body: { reason },
+          });
+          showToast("Pagamento revertido e histórico preservado.");
+          dialog.close();
+          await Promise.all([loadFinanceReport(), openEnrollmentFinance(enrollmentId)]);
+        } catch (error) {
+          showToast(error.message, "error");
+          button.disabled = false;
+        }
+      });
+    });
+    dialog.showModal();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+async function renderFinancialSettingsPage() {
+  state.currentPage = "financial-settings";
+  renderShell(
+    "financial-settings",
+    `${workflowHeading("Configuração financeira", "Configure os parâmetros globais e os preços padrão por curso. Os planos existentes permanecem inalterados.")}<section class="panel workflow-panel" id="financial-settings-panel">${loadingMarkup()}</section>`,
+  );
+  const target = app.querySelector("#financial-settings-panel");
+  try {
+    const [settings, courses] = await Promise.all([
+      api.request("/finance/settings"),
+      api.request("/finance/courses"),
+    ]);
+    target.innerHTML = `<form class="settings-form" id="financial-global-settings">
+      <h2>Parâmetros globais</h2><div class="form-grid">
+        <label class="field"><span>Acréscimo por prestação (%)</span><input name="installment_rate_percentage" type="number" min="0" max="99999.9999" step="0.0001" required value="${escapeHtml(settings.installment_rate_percentage)}"></label>
+        <label class="field"><span>Número máximo global de prestações</span><input name="maximum_installments" type="number" min="1" max="65535" step="1" required value="${settings.maximum_installments}"></label>
+        <label class="field"><span>Motivo da alteração</span><input name="reason" minlength="3" maxlength="1000" required></label>
+        <button class="button button-primary" type="submit">Guardar parâmetros</button>
+      </div>
+    </form>
+    <div class="finance-course-settings"><h2>Preços padrão e limites por curso</h2>
+      <div class="table-wrap"><table><thead><tr><th>Curso</th><th>Preço padrão (Kz)</th><th>Máximo de prestações específico</th><th>Motivo</th><th></th></tr></thead>
+      <tbody>${courses.data.map((course) => `<tr><td>${escapeHtml(course.name)}</td>
+        <td colspan="4"><form class="finance-course-form" data-finance-course="${escapeHtml(course.id)}">
+          <label class="sr-only" for="course-price-${escapeHtml(course.id)}">Preço padrão de ${escapeHtml(course.name)}</label>
+          <input id="course-price-${escapeHtml(course.id)}" name="default_price" type="number" min="0" step="0.01" required value="${escapeHtml(course.default_price)}">
+          <label class="sr-only" for="course-limit-${escapeHtml(course.id)}">Limite de prestações de ${escapeHtml(course.name)}</label>
+          <input id="course-limit-${escapeHtml(course.id)}" name="installment_limit" type="number" min="1" max="65535" step="1" placeholder="Usar limite global" value="${course.installment_limit ?? ""}">
+          <input name="reason" type="text" minlength="3" maxlength="1000" required placeholder="Motivo da alteração" aria-label="Motivo da alteração">
+          <button class="button button-quiet" type="submit">Guardar</button>
+        </form></td></tr>`).join("") || '<tr><td colspan="5">Ainda não existem cursos.</td></tr>'}</tbody></table></div>
+    </div>`;
+    target.querySelector("#financial-global-settings").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('button[type="submit"]');
+      button.disabled = true;
+      try {
+        await api.request("/finance/settings", {
+          method: "PATCH",
+          body: {
+            installment_rate_percentage: form.elements.namedItem("installment_rate_percentage").value,
+            maximum_installments: Number(form.elements.namedItem("maximum_installments").value),
+            reason: form.elements.namedItem("reason").value,
+          },
+        });
+        showToast("Parâmetros financeiros globais atualizados.");
+      } catch (error) {
+        showToast(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+    target.querySelectorAll("[data-finance-course]").forEach((form) => {
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        button.disabled = true;
+        try {
+          const limit = form.elements.namedItem("installment_limit").value;
+          await api.request(`/finance/courses/${form.dataset.financeCourse}`, {
+            method: "PATCH",
+            body: {
+              default_price: form.elements.namedItem("default_price").value,
+              installment_limit: limit ? Number(limit) : null,
+              reason: form.elements.namedItem("reason").value,
+            },
+          });
+          showToast("Preço padrão e limite do curso atualizados; turmas e planos existentes não foram alterados.");
+        } catch (error) {
+          showToast(error.message, "error");
+        } finally {
           button.disabled = false;
         }
       });

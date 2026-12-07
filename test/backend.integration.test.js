@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcrypt";
+import ExcelJS from "exceljs";
 import { createApp } from "../src/app.js";
 import { createDatabasePool } from "../src/database/pool.js";
 import { MySqlSessionStore } from "../src/database/mysql-session-store.js";
@@ -1192,6 +1193,38 @@ test(
         JSON.stringify(updatedCourse.data),
       );
       assert.equal((await read("courses", course.id)).name, "Updated HTTP course");
+      const operatorFinanceConfiguration = await api("/api/finance/settings", { cookie });
+      assert.equal(operatorFinanceConfiguration.response.status, 403);
+      const adminFinancialSettings = await api("/api/finance/settings", {
+        cookie: savedAdminAuth.cookie,
+      });
+      assert.equal(adminFinancialSettings.response.status, 200);
+      const setFinancialSettings = await api("/api/finance/settings", {
+        method: "PATCH",
+        cookie: savedAdminAuth.cookie,
+        csrfToken: savedAdminAuth.csrfToken,
+        body: {
+          installment_rate_percentage: "10",
+          maximum_installments: 4,
+          reason: "Integration financial configuration",
+        },
+      });
+      assert.equal(setFinancialSettings.response.status, 200);
+      const setCourseFinancialSettings = await api(`/api/finance/courses/${course.id}`, {
+        method: "PATCH",
+        cookie: savedAdminAuth.cookie,
+        csrfToken: savedAdminAuth.csrfToken,
+        body: {
+          default_price: "1000.00",
+          installment_limit: 3,
+          reason: "Integration course financial configuration",
+        },
+      });
+      assert.equal(setCourseFinancialSettings.response.status, 200);
+      const adminOperationalFinance = await api("/api/finance/classes", {
+        cookie: savedAdminAuth.cookie,
+      });
+      assert.equal(adminOperationalFinance.response.status, 403);
       const todayInLuanda = dateInTimeZone(new Date(), "Africa/Luanda");
       const classStartDate = addCalendarDays(todayInLuanda, 1);
       const classEndDate = addCalendarDays(classStartDate, 365);
@@ -1235,6 +1268,55 @@ test(
         capacity: 2,
         status: "active",
       });
+      const inheritedClassPrice = await api("/api/finance/classes", { cookie });
+      assert.equal(inheritedClassPrice.response.status, 200);
+      assert.equal(
+        inheritedClassPrice.data.data.find((item) => item.id === classRecord.id).price,
+        "1000.00",
+      );
+      const adminClassPriceChange = await api(`/api/finance/classes/${classRecord.id}/price`, {
+        method: "PATCH",
+        cookie: savedAdminAuth.cookie,
+        csrfToken: savedAdminAuth.csrfToken,
+        body: { price: "1100.00", reason: "Admin cannot manage operational class pricing" },
+      });
+      assert.equal(adminClassPriceChange.response.status, 403);
+      const operatorClassPrice = await api(`/api/finance/classes/${classRecord.id}/price`, {
+        method: "PATCH",
+        cookie,
+        csrfToken,
+        body: { price: "900.00", reason: "Integration class price override" },
+      });
+      assert.equal(operatorClassPrice.response.status, 200);
+      const changedCoursePrice = await api(`/api/finance/courses/${course.id}`, {
+        method: "PATCH",
+        cookie: savedAdminAuth.cookie,
+        csrfToken: savedAdminAuth.csrfToken,
+        body: {
+          default_price: "1200.00",
+          installment_limit: 3,
+          reason: "Integration course price update",
+        },
+      });
+      assert.equal(changedCoursePrice.response.status, 200);
+      const classPriceAfterCourseUpdate = await api("/api/finance/classes", { cookie });
+      assert.equal(
+        classPriceAfterCourseUpdate.data.data.find((item) => item.id === classRecord.id).price,
+        "900.00",
+      );
+      const futureDefaultClass = await create("classes", {
+        course_id: course.id,
+        name: "Future default price class",
+        starts_on: classStartDate,
+        ends_on: classEndDate,
+        capacity: 2,
+        status: "active",
+      });
+      const futureClassPrice = await api("/api/finance/classes", { cookie });
+      assert.equal(
+        futureClassPrice.data.data.find((item) => item.id === futureDefaultClass.id).price,
+        "1200.00",
+      );
       const protectedCourseDelete = await api(`/api/courses/${course.id}`, {
         method: "DELETE",
         cookie,
@@ -1272,6 +1354,332 @@ test(
         class_id: classRecord.id,
         student_id: student.id,
       });
+      const initialFinanceDetails = await api(`/api/finance/enrollments/${enrollment.id}`, { cookie });
+      assert.equal(initialFinanceDetails.response.status, 200);
+      assert.equal(initialFinanceDetails.data.plan.base_price, "900.00");
+      assert.equal(initialFinanceDetails.data.plan.installment_rate_percentage, "10");
+      assert.equal(initialFinanceDetails.data.plan.effective_installment_limit, 3);
+      assert.equal(initialFinanceDetails.data.plan.is_migration_backfill, false);
+      const laterFinancialSettings = await api("/api/finance/settings", {
+        method: "PATCH",
+        cookie: savedAdminAuth.cookie,
+        csrfToken: savedAdminAuth.csrfToken,
+        body: {
+          installment_rate_percentage: "20",
+          maximum_installments: 2,
+          reason: "Verify financial snapshots remain unchanged",
+        },
+      });
+      assert.equal(laterFinancialSettings.response.status, 200);
+      const laterCourseFinancialSettings = await api(`/api/finance/courses/${course.id}`, {
+        method: "PATCH",
+        cookie: savedAdminAuth.cookie,
+        csrfToken: savedAdminAuth.csrfToken,
+        body: {
+          default_price: "1300.00",
+          installment_limit: null,
+          reason: "Verify captured course conditions remain unchanged",
+        },
+      });
+      assert.equal(laterCourseFinancialSettings.response.status, 200);
+      const capturedPlanLimit = await api(`/api/finance/enrollments/${enrollment.id}`, { cookie });
+      assert.equal(capturedPlanLimit.data.plan.base_price, "900.00");
+      assert.equal(capturedPlanLimit.data.plan.installment_rate_percentage, "10");
+      assert.equal(capturedPlanLimit.data.plan.global_installment_limit, 4);
+      assert.equal(capturedPlanLimit.data.plan.course_installment_limit, 3);
+      const courseLimitExceeded = await api(`/api/finance/enrollments/${enrollment.id}/plan`, {
+        method: "PUT",
+        cookie,
+        csrfToken,
+        body: { installment_count: 4, reason: "Check course installment limit" },
+      });
+      assert.equal(courseLimitExceeded.response.status, 400);
+      const globalLimitStudent = await create("students", {
+        first_name: "Global Limit",
+        last_name: "Fixture",
+      });
+      const globalLimitEnrollment = await create("enrollments", {
+        class_id: futureDefaultClass.id,
+        student_id: globalLimitStudent.id,
+      });
+      const globalLimitDetails = await api(`/api/finance/enrollments/${globalLimitEnrollment.id}`, { cookie });
+      assert.equal(globalLimitDetails.data.plan.course_installment_limit, null);
+      assert.equal(globalLimitDetails.data.plan.global_installment_limit, 2);
+      assert.equal(globalLimitDetails.data.plan.effective_installment_limit, 2);
+      const globalLimitExceeded = await api(`/api/finance/enrollments/${globalLimitEnrollment.id}/plan`, {
+        method: "PUT",
+        cookie,
+        csrfToken,
+        body: { installment_count: 3, reason: "Check global installment limit" },
+      });
+      assert.equal(globalLimitExceeded.response.status, 400);
+      const historicalClass = await create("classes", {
+        course_id: course.id,
+        name: "Historical backfill class",
+        starts_on: classStartDate,
+        ends_on: classEndDate,
+        capacity: 2,
+        status: "active",
+      });
+      const historicalStudent = await create("students", {
+        first_name: "Historical",
+        last_name: "Backfill",
+      });
+      const historicalEnrollment = await create("enrollments", {
+        class_id: historicalClass.id,
+        student_id: historicalStudent.id,
+      });
+      await pool.execute(
+        `UPDATE enrollment_financial_plans
+         SET base_price = 0.00, total_amount = 0.00, is_migration_backfill = TRUE
+         WHERE enrollment_id = ?`,
+        [historicalEnrollment.id],
+      );
+      await pool.execute(
+        "UPDATE financial_installments SET amount = 0.00 WHERE enrollment_id = ?",
+        [historicalEnrollment.id],
+      );
+      await pool.execute(
+        "UPDATE enrollments SET status = 'confirmed' WHERE id = ?",
+        [historicalEnrollment.id],
+      );
+      const historicalDetails = await api(
+        `/api/finance/enrollments/${historicalEnrollment.id}`,
+        { cookie },
+      );
+      assert.equal(historicalDetails.response.status, 200);
+      assert.equal(historicalDetails.data.plan.is_unregularized_backfill, true);
+      assert.equal(historicalDetails.data.plan.base_price, null);
+      assert.equal(historicalDetails.data.plan.balance, null);
+      assert.equal(historicalDetails.data.plan.installments[0].amount, null);
+      const placeholderReport = await api(
+        `/api/finance/reports?enrollment_id=${historicalEnrollment.id}`,
+        { cookie },
+      );
+      assert.equal(placeholderReport.response.status, 200);
+      assert.equal(placeholderReport.data.data.length, 0);
+      const historicalQueue = await api("/api/finance/historical-plans", { cookie });
+      assert.equal(historicalQueue.response.status, 200);
+      assert.equal(
+        (await api("/api/finance/historical-plans", {
+          cookie: savedAdminAuth.cookie,
+        })).response.status,
+        403,
+      );
+      const historicalEntry = historicalQueue.data.data.find(
+        (item) => item.enrollment_id === historicalEnrollment.id,
+      );
+      assert.equal(historicalEntry.status, "pending");
+      assert.equal(historicalEntry.can_regularize, false);
+      const legacyInstallmentId = historicalDetails.data.plan.installments[0].id;
+      const blockedPlaceholderPayment = await api(
+        `/api/finance/enrollments/${historicalEnrollment.id}/payments`,
+        {
+          method: "POST",
+          cookie,
+          csrfToken,
+          body: {
+            idempotency_key: randomUUID(),
+            amount: "0.01",
+            allocations: [{ installment_id: legacyInstallmentId, amount: "0.01" }],
+          },
+        },
+      );
+      assert.equal(blockedPlaceholderPayment.response.status, 409);
+      assert.equal(blockedPlaceholderPayment.data.error.code, "INSTALLMENT_OVERPAID");
+      const unauthorizedRegularization = await api(
+        `/api/finance/historical-plans/${historicalEnrollment.id}/regularization`,
+        {
+          method: "POST",
+          cookie,
+          csrfToken,
+          body: {
+            confirmed_amount: "1250.00",
+            information_source: "Institutional archive",
+            reason: "Confirm documented historical amount",
+          },
+        },
+      );
+      assert.equal(unauthorizedRegularization.response.status, 403);
+      const [adminRecords] = await pool.execute(
+        "SELECT id FROM users WHERE email = ? LIMIT 1",
+        [adminEmail],
+      );
+      await pool.execute(
+        `INSERT INTO financial_user_permissions
+         (user_id, permission_key, granted_by, reason)
+         VALUES (?, 'financial.backfill.regularize', ?, ?)`,
+        [operatorId, adminRecords[0].id, "Explicit integration-test grant"],
+      );
+      const activityClass = await create("classes", {
+        course_id: course.id,
+        name: "Backfill with financial activity",
+        starts_on: classStartDate,
+        ends_on: classEndDate,
+        capacity: 2,
+        status: "active",
+      });
+      const activityStudent = await create("students", {
+        first_name: "Historical",
+        last_name: "Activity",
+      });
+      const activityEnrollment = await create("enrollments", {
+        class_id: activityClass.id,
+        student_id: activityStudent.id,
+      });
+      const activityPlan = await api(
+        `/api/finance/enrollments/${activityEnrollment.id}`,
+        { cookie },
+      );
+      const historicPayment = await api(
+        `/api/finance/enrollments/${activityEnrollment.id}/payments`,
+        {
+          method: "POST",
+          cookie,
+          csrfToken,
+          body: {
+            idempotency_key: randomUUID(),
+            amount: "1.00",
+            allocations: [{
+              installment_id: activityPlan.data.plan.installments[0].id,
+              amount: "1.00",
+            }],
+          },
+        },
+      );
+      assert.equal(historicPayment.response.status, 201);
+      const historicReceipt = await api(
+        `/api/finance/payments/${historicPayment.data.id}/receipt`,
+        { method: "POST", cookie, csrfToken },
+      );
+      assert.equal(historicReceipt.response.status, 201);
+      await pool.execute(
+        "UPDATE enrollment_financial_plans SET is_migration_backfill = TRUE WHERE enrollment_id = ?",
+        [activityEnrollment.id],
+      );
+      await pool.execute(
+        "UPDATE enrollments SET status = 'confirmed' WHERE id = ?",
+        [activityEnrollment.id],
+      );
+      const blockedActivityRegularization = await api(
+        `/api/finance/historical-plans/${activityEnrollment.id}/regularization`,
+        {
+          method: "POST",
+          cookie,
+          csrfToken,
+          body: {
+            confirmed_amount: "1250.00",
+            information_source: "Institutional archive",
+            reason: "Must preserve existing payment and receipt",
+          },
+        },
+      );
+      assert.equal(blockedActivityRegularization.response.status, 409);
+      assert.equal(
+        blockedActivityRegularization.data.error.code,
+        "FINANCIAL_BACKFILL_HAS_ACTIVITY",
+      );
+      const retainedActivity = await api(
+        `/api/finance/enrollments/${activityEnrollment.id}`,
+        { cookie },
+      );
+      assert.equal(retainedActivity.data.payments.length, 1);
+      assert.equal(retainedActivity.data.receipts.length, 1);
+      const activityQueue = await api("/api/finance/historical-plans", { cookie });
+      assert.equal(
+        activityQueue.data.data.find(
+          (item) => item.enrollment_id === activityEnrollment.id,
+        ).status,
+        "blocked_existing_activity",
+      );
+      const missingReason = await api(
+        `/api/finance/historical-plans/${historicalEnrollment.id}/regularization`,
+        {
+          method: "POST",
+          cookie,
+          csrfToken,
+          body: {
+            confirmed_amount: "1250.00",
+            information_source: "Institutional archive",
+            reason: " ",
+          },
+        },
+      );
+      assert.equal(missingReason.response.status, 400);
+      const regularizedHistorical = await api(
+        `/api/finance/historical-plans/${historicalEnrollment.id}/regularization`,
+        {
+          method: "POST",
+          cookie,
+          csrfToken,
+          body: {
+            confirmed_amount: "1250.00",
+            information_source: "Institutional archive, file 17",
+            reason: "Confirm documented historical amount",
+          },
+        },
+      );
+      assert.equal(regularizedHistorical.response.status, 200, JSON.stringify(regularizedHistorical.data));
+      assert.equal(regularizedHistorical.data.plan.base_price, "1250.00");
+      assert.equal(regularizedHistorical.data.plan.total_amount, "1250.00");
+      assert.equal(regularizedHistorical.data.plan.is_migration_backfill, true);
+      assert.equal(regularizedHistorical.data.plan.frozen, true);
+      assert.equal(regularizedHistorical.data.plan.regularization.information_source, "Institutional archive, file 17");
+      assert.ok(regularizedHistorical.data.history.some(
+        (entry) => entry.event_type === "historical_plan_regularized",
+      ));
+      const duplicateRegularization = await api(
+        `/api/finance/historical-plans/${historicalEnrollment.id}/regularization`,
+        {
+          method: "POST",
+          cookie,
+          csrfToken,
+          body: {
+            confirmed_amount: "1250.00",
+            information_source: "Institutional archive, file 17",
+            reason: "Retry must not create another plan",
+          },
+        },
+      );
+      assert.equal(duplicateRegularization.response.status, 409);
+      assert.equal(
+        duplicateRegularization.data.error.code,
+        "FINANCIAL_BACKFILL_ALREADY_REGULARIZED",
+      );
+      const [regularizationRows] = await pool.execute(
+        `SELECT original_plan, original_installment
+         FROM financial_plan_regularizations WHERE enrollment_id = ?`,
+        [historicalEnrollment.id],
+      );
+      const originalPlan = typeof regularizationRows[0].original_plan === "string"
+        ? JSON.parse(regularizationRows[0].original_plan)
+        : regularizationRows[0].original_plan;
+      const originalInstallment = typeof regularizationRows[0].original_installment === "string"
+        ? JSON.parse(regularizationRows[0].original_installment)
+        : regularizationRows[0].original_installment;
+      assert.equal(originalPlan.base_price, "0.00");
+      assert.equal(originalPlan.is_migration_backfill, true);
+      assert.equal(originalPlan.is_frozen, true);
+      assert.equal(originalInstallment.amount, "0.00");
+      const regularizedQueue = await api("/api/finance/historical-plans", { cookie });
+      assert.equal(
+        regularizedQueue.data.data.find(
+          (item) => item.enrollment_id === historicalEnrollment.id,
+        ).status,
+        "regularized",
+      );
+      const enrollmentFinance = await api(`/api/finance/enrollments/${enrollment.id}/plan`, {
+        method: "PUT",
+        cookie,
+        csrfToken,
+        body: { installment_count: 3, reason: "Integration three-installment plan" },
+      });
+      assert.equal(enrollmentFinance.response.status, 200, JSON.stringify(enrollmentFinance.data));
+      assert.equal(enrollmentFinance.data.plan.total_amount, "1170.00");
+      assert.deepEqual(
+        enrollmentFinance.data.plan.installments.map((installment) => installment.amount),
+        ["390.00", "390.00", "390.00"],
+      );
       const confirmedEnrollment = await api(`/api/academic/enrollments/${enrollment.id}/confirm`, {
         method: "POST",
         cookie,
@@ -1279,6 +1687,200 @@ test(
       });
       assert.equal(confirmedEnrollment.response.status, 200);
       assert.equal(confirmedEnrollment.data.status, "confirmed");
+      const frozenPlanChange = await api(`/api/finance/enrollments/${enrollment.id}/plan`, {
+        method: "PUT",
+        cookie,
+        csrfToken,
+        body: { installment_count: 2, reason: "Must not change a confirmed plan" },
+      });
+      assert.equal(frozenPlanChange.response.status, 409);
+      const trainerFinancialCsrf = await getCsrf();
+      const trainerFinancialLogin = await login(
+        trainerEmail,
+        trainerPassword,
+        trainerFinancialCsrf.cookie,
+        trainerFinancialCsrf.csrfToken,
+      );
+      assert.equal(trainerFinancialLogin.response.status, 200);
+      const trainerFinanceRead = await api(`/api/finance/enrollments/${enrollment.id}`, {
+        cookie: trainerFinancialLogin.cookie,
+      });
+      assert.equal(trainerFinanceRead.response.status, 403);
+      const trainerHistoricalFinance = await api("/api/finance/historical-plans", {
+        cookie: trainerFinancialLogin.cookie,
+      });
+      assert.equal(trainerHistoricalFinance.response.status, 403);
+      const financeInstallments = enrollmentFinance.data.plan.installments;
+      const firstAllocation = [{ installment_id: financeInstallments[0].id, amount: "100.00" }];
+      const financePaymentDate = `${dateInTimeZone(new Date(), "Africa/Luanda")}T12:00:00`;
+      const duplicatePaymentBody = {
+        idempotency_key: randomUUID(),
+        amount: "100.00",
+        paid_at: financePaymentDate,
+        allocations: firstAllocation,
+      };
+      const duplicatePaymentRequests = await Promise.all([
+        api(`/api/finance/enrollments/${enrollment.id}/payments`, {
+          method: "POST", cookie, csrfToken, body: duplicatePaymentBody,
+        }),
+        api(`/api/finance/enrollments/${enrollment.id}/payments`, {
+          method: "POST", cookie, csrfToken, body: duplicatePaymentBody,
+        }),
+      ]);
+      assert.deepEqual(
+        duplicatePaymentRequests.map((result) => result.response.status).sort(),
+        [200, 201],
+      );
+      assert.equal(
+        duplicatePaymentRequests[0].data.id,
+        duplicatePaymentRequests[1].data.id,
+      );
+      assert.ok(duplicatePaymentRequests.some((result) => result.data.idempotent_replay));
+      const originalPaymentId = duplicatePaymentRequests[0].data.id;
+      const [[originalAllocation]] = await pool.execute(
+        "SELECT id FROM financial_allocations WHERE payment_id = ? LIMIT 1",
+        [originalPaymentId],
+      );
+      await assert.rejects(
+        pool.execute("DELETE FROM financial_payments WHERE id = ?", [originalPaymentId]),
+        (error) => error.sqlState === "45000",
+      );
+      await assert.rejects(
+        pool.execute("DELETE FROM financial_allocations WHERE id = ?", [originalAllocation.id]),
+        (error) => error.sqlState === "45000",
+      );
+      const partialPlan = await api(`/api/finance/enrollments/${enrollment.id}`, { cookie });
+      assert.equal(partialPlan.data.plan.total_received, "100.00");
+      assert.equal(partialPlan.data.plan.installments[0].status, "partially_paid");
+      const finishFirstInstallment = await api(`/api/finance/enrollments/${enrollment.id}/payments`, {
+        method: "POST",
+        cookie,
+        csrfToken,
+        body: {
+          idempotency_key: randomUUID(),
+          amount: "290.00",
+          paid_at: financePaymentDate,
+          allocations: [{ installment_id: financeInstallments[0].id, amount: "290.00" }],
+        },
+      });
+      assert.equal(finishFirstInstallment.response.status, 201);
+      const concurrentOverpayments = await Promise.all(
+        [randomUUID(), randomUUID()].map((idempotencyKey) =>
+          api(`/api/finance/enrollments/${enrollment.id}/payments`, {
+            method: "POST",
+            cookie,
+            csrfToken,
+            body: {
+              idempotency_key: idempotencyKey,
+              amount: "200.00",
+              paid_at: financePaymentDate,
+              allocations: [{ installment_id: financeInstallments[1].id, amount: "200.00" }],
+            },
+          }),
+        ),
+      );
+      assert.deepEqual(
+        concurrentOverpayments.map((result) => result.response.status).sort(),
+        [201, 409],
+      );
+      const successfulConcurrentPayment = concurrentOverpayments.find(
+        (result) => result.response.status === 201,
+      );
+      const reversePayment = await api(
+        `/api/finance/payments/${successfulConcurrentPayment.data.id}/reversal`,
+        {
+          method: "POST",
+          cookie,
+          csrfToken,
+          body: { reason: "Integration reversal restores the installment balance" },
+        },
+      );
+      assert.equal(reversePayment.response.status, 200);
+      assert.equal(reversePayment.data.status, "reversed");
+      const balanceAfterReversal = await api(`/api/finance/enrollments/${enrollment.id}`, { cookie });
+      assert.equal(balanceAfterReversal.data.plan.total_received, "390.00");
+      assert.equal(balanceAfterReversal.data.plan.installments[1].balance, "390.00");
+      const settleRemaining = await api(`/api/finance/enrollments/${enrollment.id}/payments`, {
+        method: "POST",
+        cookie,
+        csrfToken,
+        body: {
+          idempotency_key: randomUUID(),
+          amount: "780.00",
+          paid_at: financePaymentDate,
+          allocations: [
+            { installment_id: financeInstallments[1].id, amount: "390.00" },
+            { installment_id: financeInstallments[2].id, amount: "390.00" },
+          ],
+        },
+      });
+      assert.equal(settleRemaining.response.status, 201);
+      const receiptBefore = await api(`/api/finance/enrollments/${enrollment.id}`, { cookie });
+      const issuedReceipt = await api(`/api/finance/payments/${settleRemaining.data.id}/receipt`, {
+        method: "POST",
+        cookie,
+        csrfToken,
+      });
+      assert.equal(issuedReceipt.response.status, 201);
+      const repeatedReceipt = await api(`/api/finance/payments/${settleRemaining.data.id}/receipt`, {
+        method: "POST",
+        cookie,
+        csrfToken,
+      });
+      assert.equal(repeatedReceipt.response.status, 200);
+      assert.equal(repeatedReceipt.data.id, issuedReceipt.data.id);
+      const receiptPdf = await fetch(
+        `${baseUrl}/api/finance/receipts/${issuedReceipt.data.id}/pdf`,
+        { headers: { cookie } },
+      );
+      assert.equal(receiptPdf.status, 200);
+      assert.match(receiptPdf.headers.get("content-type"), /application\/pdf/);
+      const receiptBytes = new Uint8Array(await receiptPdf.arrayBuffer());
+      assert.equal(String.fromCharCode(...receiptBytes.slice(0, 4)), "%PDF");
+      const receiptAfter = await api(`/api/finance/enrollments/${enrollment.id}`, { cookie });
+      assert.equal(receiptAfter.data.payments.length, receiptBefore.data.payments.length);
+      assert.equal(receiptAfter.data.plan.balance, "0.00");
+      assert.ok(receiptAfter.data.payments.some(
+        (payment) => payment.id === successfulConcurrentPayment.data.id && payment.status === "reversed",
+      ));
+      assert.ok(receiptAfter.data.history.some((entry) => entry.event_type === "payment_reversed"));
+      const financialReport = await api(`/api/finance/reports?enrollment_id=${enrollment.id}`, { cookie });
+      assert.equal(financialReport.response.status, 200);
+      assert.equal(financialReport.data.summary.total_planned, "1170.00");
+      assert.equal(financialReport.data.summary.total_received, "1170.00");
+      const today = financePaymentDate.slice(0, 10);
+      const periodFinancialReport = await api(
+        `/api/finance/reports?enrollment_id=${enrollment.id}&from=${today}&to=${today}`,
+        { cookie },
+      );
+      assert.equal(periodFinancialReport.response.status, 200);
+      assert.equal(periodFinancialReport.data.summary.received_in_period, "1170.00");
+      assert.equal(
+        periodFinancialReport.data.data[0].is_migration_backfill,
+        false,
+      );
+      const financialXlsx = await fetch(
+        `${baseUrl}/api/finance/reports.xlsx?enrollment_id=${enrollment.id}`,
+        { headers: { cookie } },
+      );
+      assert.equal(financialXlsx.status, 200);
+      assert.match(financialXlsx.headers.get("content-type"), /spreadsheetml\.sheet/);
+      const xlsxBytes = new Uint8Array(await financialXlsx.arrayBuffer());
+      assert.deepEqual([...xlsxBytes.slice(0, 2)], [0x50, 0x4b]);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(Buffer.from(xlsxBytes));
+      assert.equal(workbook.worksheets[0].name, "Financeiro");
+      assert.equal(workbook.worksheets[1].name, "Resumo");
+      const financialPdf = await fetch(
+        `${baseUrl}/api/finance/reports.pdf?enrollment_id=${enrollment.id}`,
+        { headers: { cookie } },
+      );
+      assert.equal(financialPdf.status, 200);
+      assert.match(financialPdf.headers.get("content-type"), /application\/pdf/);
+      assert.equal(
+        Buffer.from(await financialPdf.arrayBuffer()).subarray(0, 4).toString(),
+        "%PDF",
+      );
       assert.equal((await read("enrollments", enrollment.id)).id, enrollment.id);
       const confirmedDashboard = await api("/api/dashboard/summary", { cookie });
       assert.equal(confirmedDashboard.response.status, 200);

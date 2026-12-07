@@ -172,6 +172,47 @@ textarea:focus-visible, summary:focus-visible {
   line-height: 1.5;
 }
 .login-error.visible { display: block; }
+.login-lock-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: auto;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+}
+.login-lock-dialog::backdrop { background: rgb(15 29 49 / 78%); }
+.login-lock-card {
+  display: grid;
+  gap: 16px;
+  padding: 30px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgb(8 20 38 / 28%);
+}
+.login-lock-card .eyebrow { margin: 0; }
+.login-lock-card h2 { margin: 0; font-size: 24px; line-height: 1.25; }
+.login-lock-card > p { margin: 0; color: var(--muted); line-height: 1.55; }
+.login-lock-clock { display: grid; justify-items: center; gap: 5px; padding: 12px 0 4px; }
+.login-lock-clock output { color: var(--ink); font-size: 40px; font-variant-numeric: tabular-nums; font-weight: 750; }
+.login-lock-clock span { color: var(--muted); font-size: 12px; }
+.login-lock-card progress {
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: #e6ebf2;
+  accent-color: var(--blue);
+}
+.login-lock-card progress::-webkit-progress-bar { border-radius: 6px; background: #e6ebf2; }
+.login-lock-card progress::-webkit-progress-value { border-radius: 6px; background: var(--blue); transition: width .25s linear; }
+.login-lock-card progress::-moz-progress-bar { border-radius: 6px; background: var(--blue); }
+.login-lock-status { min-height: 38px; color: #43546d !important; font-size: 13px; }
+.login-lock-card button[hidden] { display: none; }
+.login-lock-card button:focus-visible { outline: 3px solid #1d5fc4; outline-offset: 3px; }
 .login-main .field { margin-bottom: 20px; }
 .login-main .field label { color: #354765; font-size: 12px; }
 .login-main .field input { min-height: 42px; }
@@ -560,6 +601,43 @@ tbody tr:hover { background: #fafbfd; }
 .type-create-form .field { flex: 1; }
 .type-list { margin: 0; padding: 0; list-style: none; }
 .type-list li { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid #edf0f5; font-size: 12px; }
+.finance-summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 12px 0 18px; }
+.finance-summary-grid article { display: grid; gap: 7px; padding: 14px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+.finance-summary-grid article span { color: var(--muted); font-size: 11px; }
+.finance-summary-grid article strong { font-size: 16px; }
+.finance-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 14px; align-items: end; padding: 14px; }
+.finance-price-form, .finance-course-form { display: grid; grid-template-columns: minmax(110px, .7fr) minmax(180px, 1fr) minmax(200px, 1.4fr) auto; gap: 8px; align-items: center; }
+.finance-price-form { grid-template-columns: minmax(110px, .7fr) minmax(200px, 1.4fr) auto; }
+.finance-price-form input, .finance-course-form input { width: 100%; min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); font: inherit; }
+.finance-subline { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; }
+.finance-note { padding: 10px 12px; border-radius: 6px; background: #f5f7fb; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.finance-dialog { width: min(1000px, calc(100vw - 28px)); max-height: min(92vh, 900px); padding: 0; border: 1px solid var(--line); border-radius: 10px; background: #f7f9fc; color: var(--ink); box-shadow: var(--shadow-dialog); overflow-y: auto; }
+.finance-dialog::backdrop { background: rgb(17 35 62 / 55%); }
+.finance-dialog-card { padding: clamp(16px, 3vw, 28px); }
+.finance-dialog-card h3 { margin: 22px 0 10px; font-size: 15px; }
+.finance-dialog-card .panel-heading { padding: 0 0 14px; }
+.finance-plan-form, .finance-payment-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; padding: 14px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+.finance-plan-form h3, .finance-payment-form h3, .finance-payment-form p { grid-column: 1 / -1; margin-top: 0; }
+.finance-plan-form .button, .finance-payment-form .button { align-self: end; justify-self: start; margin-bottom: 17px; }
+.finance-payment-history { display: grid; gap: 9px; }
+.finance-history-card { display: grid; gap: 8px; padding: 13px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+.finance-history-card > div { display: flex; justify-content: space-between; gap: 12px; }
+.finance-history-card > div span, .finance-history-card p { color: var(--muted); font-size: 11px; }
+.finance-history-card p { margin: 0; }
+.finance-backfill-card { display: grid; gap: 10px; margin-top: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+.finance-backfill-heading { display: flex; justify-content: space-between; gap: 12px; }
+.finance-backfill-heading > div { display: grid; gap: 4px; }
+.finance-backfill-heading span, .finance-backfill-heading b { color: var(--muted); font-size: 11px; }
+.finance-regularization-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px; }
+.finance-regularization-form p, .finance-regularization-form button { grid-column: 1 / -1; }
+.finance-regularization-form p { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.finance-reversal-form { display: flex; align-items: end; gap: 10px; }
+.finance-reversal-form .field { flex: 1; margin: 0; }
+.finance-audit-list { display: grid; gap: 8px; padding-left: 22px; }
+.finance-audit-list li { padding: 10px; border-bottom: 1px solid var(--line); font-size: 11px; }
+.finance-audit-list li span { display: block; margin-top: 4px; color: var(--muted); }
+.finance-audit-list li p { margin: 6px 0; }
+.finance-audit-list pre { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--muted); }
 .type-list li > span:first-child { flex: 1; font-weight: 650; }
 
 @media (max-width: 1080px) {
@@ -658,6 +736,20 @@ tbody tr:hover { background: #fafbfd; }
   .curriculum-module-actions { right: 7px; }
   .workflow-filters, .type-create-form { align-items: stretch; flex-direction: column; }
   .workflow-filters .button, .type-create-form .button, .heading-actions .button { width: 100%; }
+  .finance-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .finance-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .finance-price-form, .finance-course-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .finance-regularization-form { grid-template-columns: 1fr; }
+  .finance-backfill-heading { align-items: flex-start; flex-direction: column; }
+  .finance-dialog-card .table-wrap { overflow-x: auto; }
+  .finance-dialog-card .table-wrap table, .finance-dialog-card .table-wrap tbody { display: table; width: 100%; }
+  .finance-dialog-card .table-wrap thead { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal; clip-path: none; }
+  .finance-dialog-card .table-wrap tbody { display: table-row-group; padding: 0; }
+  .finance-dialog-card .table-wrap tbody tr { display: table-row; overflow: visible; border: 0; background: transparent; }
+  .finance-dialog-card .table-wrap td { display: table-cell; padding: 9px; border-top: 1px solid #edf0f5; }
+  .finance-dialog-card .table-wrap td::before { content: none; }
+  .finance-plan-form, .finance-payment-form { grid-template-columns: 1fr; }
+  .finance-reversal-form, .finance-history-card > div { align-items: stretch; flex-direction: column; }
   .attendance-row, .gradebook-row, .gradebook-header { grid-template-columns: 1fr; }
   .gradebook-header { display: none; }
   .notification-item { align-items: stretch; flex-direction: column; }

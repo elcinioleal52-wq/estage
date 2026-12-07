@@ -42,6 +42,11 @@ preserves session rows, and adds database-side shift and same-room overlap
 checks. Session generation remains explicit and requires a caller-supplied
 inclusive date range.
 
+Migration `015_login_attempt_buckets.sql` adds persistent, pseudonymized login
+failure counters keyed by account identity and source plus an independent
+per-source request bucket. It stores HMAC digests, not email addresses or IP
+addresses, and allows concurrent updates to be serialized by the application.
+
 Migration 010 or 011 must never be re-applied directly after a partial failure.
 The checksum runner records a migration only after every SQL statement succeeds.
 If DDL executed without a checksum record, create a backup, inspect

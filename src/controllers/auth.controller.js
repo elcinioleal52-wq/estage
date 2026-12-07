@@ -19,20 +19,31 @@ function destroySession(request) {
   });
 }
 
-export function createAuthController(pool, cookieName, secureCookie) {
-  const auth = createAuthService(pool);
+export function createAuthController(pool, cookieName, secureCookie, authOptions) {
+  const auth = createAuthService(pool, authOptions);
 
   return {
+    consumeLoginRequest: (sourceIp) => auth.consumeSourceRequest(sourceIp),
+
     login: async (request, response) => {
       const user = await auth.authenticate(
         request.body.email,
         request.body.password,
+        request.ip ?? request.socket?.remoteAddress ?? "unknown",
       );
       await regenerateSession(request);
       request.session.user = user;
       request.session.csrfToken = randomBytes(32).toString("base64url");
       await saveSession(request);
       response.status(200).json({ user, csrfToken: request.session.csrfToken });
+    },
+
+    loginStatus: async (request, response) => {
+      const status = await auth.getLoginStatus(
+        request.body.email,
+        request.ip ?? request.socket?.remoteAddress ?? "unknown",
+      );
+      response.status(200).json(status);
     },
 
     logout: async (request, response) => {

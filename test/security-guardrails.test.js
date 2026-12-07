@@ -7,30 +7,38 @@ import { createApp } from "../src/app.js";
 import { createLoginRateLimiter } from "../src/middlewares/login-rate-limit.js";
 import { createAuthService } from "../src/services/auth.service.js";
 
-test("login rate limit blocks repeated requests temporarily per client IP", () => {
-  let currentTime = 1_000;
-  const limiter = createLoginRateLimiter({ limit: 2, windowMs: 1_000, now: () => currentTime });
+test("login rate limiter returns the persisted source lock from the backend", async () => {
+  let requests = 0;
+  let clientIp;
+  const limiter = createLoginRateLimiter(async (sourceIp) => {
+    clientIp = sourceIp;
+    requests += 1;
+    return requests > 2
+      ? { locked: true, remaining_ms: 900, unlock_at: new Date(1_900).toISOString(), duration_ms: 1_000 }
+      : { locked: false, remaining_ms: 0, unlock_at: null, duration_ms: 1_000 };
+  });
   const rejected = [];
   let retryAfter;
   const request = { ip: "198.51.100.10" };
   const response = { setHeader(_name, value) { retryAfter = value; } };
-  const next = (error) => {
-    if (error) rejected.push(error);
-  };
+  const invoke = () => new Promise((resolve) => {
+    limiter(request, response, (error) => {
+      if (error) rejected.push(error);
+      resolve();
+    });
+  });
 
-  limiter(request, response, next);
-  limiter(request, response, next);
-  limiter(request, response, next);
+  await invoke();
+  await invoke();
+  await invoke();
 
   assert.equal(rejected.length, 1);
   assert.equal(rejected[0].status, 429);
-  assert.equal(rejected[0].code, "LOGIN_RATE_LIMITED");
-  assert.match(rejected[0].message, /too many login attempts/i);
+  assert.equal(rejected[0].code, "LOGIN_TEMPORARILY_LOCKED");
+  assert.match(rejected[0].message, /temporariamente bloqueado/i);
+  assert.equal(rejected[0].details[0].remaining_ms, 900);
   assert.equal(retryAfter, "1");
-
-  currentTime += 1_001;
-  limiter(request, response, next);
-  assert.equal(rejected.length, 1);
+  assert.equal(clientIp, request.ip);
 });
 
 test("student account authentication returns the generic invalid-credentials response", async () => {
@@ -49,7 +57,14 @@ test("student account authentication returns the generic invalid-credentials res
       }], []];
     },
   };
-  const service = createAuthService(pool);
+  const service = createAuthService(pool, {
+    identitySecret: "student-auth-test-secret-with-at-least-32-bytes",
+    loginLockService: {
+      async status() { return { locked: false }; },
+      async recordFailure() { return { locked: false }; },
+      async clearFailures() { return { locked: false }; },
+    },
+  });
 
   await assert.rejects(
     service.authenticate("student@example.invalid", password),

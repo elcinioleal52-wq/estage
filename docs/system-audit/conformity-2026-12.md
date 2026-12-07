@@ -20,7 +20,7 @@ Os estados descrevem a implementação encontrada, não a intenção declarada n
 | C — inscrição independente por frequência, estados e confirmação pelo operador | Snapshot académico por inscrição; estados aprovados; nova inscrição forçada a `pending`; confirmação por endpoint dedicado | migration 010; `src/services/resource.service.js`, `src/services/academic.service.js`, `test/workflow-guardrails.test.js`, `test/academic-guardrails.test.js` | Implementada e testada parcialmente | Testar criação repetida da mesma pessoa em turmas distintas na DB |
 | C — sem módulo autónomo Formandos; consulta contextual | API de alunos continua disponível e seletor é usado em Inscrições. A navegação anterior expunha uma página independente; nesta auditoria passou a encaminhar para Inscrições e ganhou criação contextual pelo operador | `public/app.js`, `test/frontend-navigation.test.js` | Implementada parcialmente e testada por teste estático | Validar o diálogo aninhado no navegador e confirmar contexto de turma antes de criar |
 | D — capacidade, FIFO, oferta provisória, concorrência e histórico da lista de espera | Triggers/procedures contabilizam reservas; service transacional oferece e promove FIFO; histórico e notificação | migration 011; `src/services/waitlist.service.js`, `test/waitlist.integration.test.js` | Implementada, mas não testada nesta execução | O teste de integração existente requer MariaDB descartável disponível |
-| E — preço do curso/turma, snapshot financeiro por inscrição e pagamentos | Não foi encontrada estrutura financeira, plano de prestações ou movimento de pagamento | migrations 001–011; módulos e routes atuais | Ausente | Implementar modelo, migrations, serviços transacionais, interface, recibo e histórico conforme as regras financeiras |
+| E — preço do curso/turma, snapshot financeiro por inscrição e pagamentos | Na auditoria inicial não havia domínio financeiro. A migration 013 cria preços e planos snapshot; serviços, autorização backend, operações de pagamento/reversão, recibos, relatórios e interface foram acrescentados | migration 013; `src/services/finance.service.js`; `src/routes/finance.routes.js`; `public/app.js`; [documentação financeira](../financial-management.md) | Implementada e validada em MariaDB descartável | Sem vencimentos automáticos; planos históricos sem preço são assinalados para regularização institucional |
 | F — horários recorrentes e geração de sessões | Migration aditiva cria salas, horários e dias ISO; API permite CRUD pelo operador e geração idempotente para intervalo explícito; UI permite gerir e gerar | migration 012; `src/services/schedule.service.js`, `src/routes/academic.routes.js`, `public/app.js`, `test/schedule-service.test.js`, `test/backend.integration.test.js` | Implementada e testada parcialmente | Finalizar a repetição da suite HTTP/MariaDB desta execução |
 | F — conflitos e concorrência de sala | Serviço serializa operações com advisory lock; trigger bloqueia a linha da sala e valida um ledger separado de reservas para sessão criada/alterada diretamente; a verificação de conflito da API e do banco abrange sessões ativas | migration 012; `src/services/schedule-lock.js`, `src/services/resource.service.js`, `src/services/schedule.service.js`, `test/backend.integration.test.js` | Implementada e testada parcialmente | Concluir a suite MariaDB, incluindo duas reservas concorrentes |
 | F — conflitos entre sessões da mesma turma/formador | Não existe regra institucional aprovada para impedir essas sobreposições; o serviço não as bloqueia | `src/services/schedule.service.js`, `test/backend.integration.test.js` | Bloqueada por decisão pendente | Confirmar se esses conflitos devem ser impedidos |
@@ -78,3 +78,46 @@ Os estados descrevem a implementação encontrada, não a intenção declarada n
 ### Decisão pendente
 
 A política impede escrita genérica de definições de avaliação para todos os perfis, embora a mensagem do middleware diga que só o operador pode geri-las. Não foi criada nem alterada uma permissão nesta tarefa; confirmar se a criação/edição deve ser oferecida ao operador por rota própria.
+
+## Validação do módulo financeiro
+
+- Migrations 001–013 aplicadas em bases MariaDB temporárias separadas; a migration 013 também foi exercitada após criar uma inscrição confirmada com o esquema legado 001–012. O backfill resultou em preço explícito `0,00 Kz`, uma prestação e marcador `is_migration_backfill`, sem apresentar esse valor como histórico confirmado.
+- Testes HTTP verificaram permissões de admin, operador e formador; herança e isolamento de preços; snapshots e limites; congelamento; pagamentos parciais/sucessivos; repetição concorrente idempotente; conflito de sobrealocação sem saldo inconsistente; reversão; recibo sem pagamento duplicado; relatórios PDF/XLSX e filtros de período.
+- Testes de concorrência da lista de espera e testes de integridade MariaDB também passaram. A remoção de inscrições sem pagamentos preserva a compatibilidade das operações académicas, enquanto pagamentos impedem a eliminação do respetivo plano.
+- `npm test -- --test-concurrency=1`: 151 testes, 151 aprovados, 0 falhas, 0 ignorados. A base descartável foi verificada como distinta da base configurada da aplicação; não foram executados seeds.
+- `node --check` nos ficheiros JavaScript alterados e `git diff --check`: aprovados.
+- `npm audit --omit=dev` reportou 7 vulnerabilidades moderadas transitivas no caminho do ExcelJS (incluindo `archiver`, `glob` e `uuid`); nenhuma crítica ou alta. A atualização sugerida pelo audit exige downgrade major do ExcelJS e não foi aplicada sem validação de compatibilidade.
+
+## Fecho funcional da entrega — 2026-12-07
+
+Esta validação atualiza os estados e resultados de teste anteriores deste documento. A instância MariaDB usada foi inicializada num diretório temporário, ligada apenas a `127.0.0.1:33317` e removida no fim. A base e o nome sentinela da aplicação eram distintos; não foram lidos valores de `.env`, usadas seeds, executadas migrations na base habitual ou alterados dados de produção.
+
+| Módulo | Estado verificado | Evidência desta execução |
+|---|---|---|
+| Autenticação e autorização | Funcional | Login, sessão, CSRF, invalidação e separação admin/operador/formador na integração; login admin e operador no browser. |
+| Cursos e módulos | Funcional | CRUD e validação na integração; criação de curso/módulo pela UI e leitura posterior do currículo na mesma base. |
+| Formadores | Funcional | CRUD, associação de conta e escopo/autorização cobertos pela integração HTTP. |
+| Turmas e inscrições | Funcional | CRUD, capacidade, estados, snapshots e confirmação testados contra MariaDB. |
+| Lista de espera | Funcional | FIFO, reserva, histórico e confirmação concorrente testados contra MariaDB. |
+| Horários e sessões | Funcional | Salas, horários, geração e proteção de conflitos e concorrência cobertos pelos testes de integração e unitários. |
+| Presenças | Funcional | Validação de sessão, escrita e guardrails académicos cobertos pela suite; sem fluxo institucional de contestação/correção implementado. |
+| Avaliações e resultados | Funcional | Pautas, submissão, publicação, correção autorizada, validação de escala e histórico cobertos pela suite. Médias/pesos não são inferidos. |
+| Gestão financeira | Funcional para novos planos | Preços/snapshots, limites, congelamento, pagamentos idempotentes e concorrentes, reversão, recibo e autorização verificados em MariaDB; pagamento e recibo também executados pela UI. |
+| Dashboard | Funcional | Resumo e ocupação consultados via integração e exibidos no browser com dados persistidos. |
+| Relatórios e exportações | Funcional | Filtros e permissões testados; PDF e XLSX responderam HTTP 200 na sessão autenticada, com MIME e assinaturas de ficheiro válidos. |
+| Interface e API | Funcional nos fluxos principais testados | UI servida pela aplicação; formulários de utilizadores, cursos/módulos e financeiro comunicaram com a API e persistiram na base descartável. |
+
+### Limitações seguras mantidas
+
+- Planos históricos sem preço conhecido continuam sem total ou dívida apresentada e são omitidos dos relatórios até confirmação institucional.
+- A regularização histórica exige a concessão explícita `financial.backfill.regularize`; não existe concessão automática por perfil nem interface de concessão. Sem decisão sobre quem a concede, a regularização permanece bloqueada.
+- Não existem datas de vencimento nem alocação automática de pagamentos; o operador distribui cada pagamento explicitamente. Não se classificam prestações como vencidas.
+- Permanecem pendentes as decisões académicas documentadas sobre médias/ponderações, interpretação da nota mínima final por módulo e conflitos de agenda de turma/formador. Certificados e contestação de presenças não estão implementados.
+
+### Verificação executada
+
+- `npm test` contra MariaDB descartável migrada 001–014: 152 testes, 152 aprovados, zero falhas e zero ignorados. Incluiu autenticação/permissões, CRUD, fluxos académicos/financeiros, lista de espera e exports PDF/XLSX.
+- Smoke test browser: login, dashboard, criação de curso/módulo, consulta curricular, pagamento parcial de 1,00 Kz e emissão de recibo; saldo atualizado de 1.560,00 para 1.559,00 Kz.
+- PDF: HTTP 200, `application/pdf`, 2.106 bytes e assinatura `%PDF`. XLSX: HTTP 200, MIME OOXML e assinatura ZIP `PK`.
+- `node --check` em todos os JavaScript alterados no worktree e `git diff --check`: aprovados.
+- Não foi identificado bloqueador P0/P1 reproduzível nesta validação. Não foram alterados ficheiros de aplicação; esta adenda regista os resultados atuais sem reescrever o histórico.

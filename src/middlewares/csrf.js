@@ -18,6 +18,14 @@ export function issueCsrfToken(request, response, next) {
 }
 
 export function csrfProtection(request, _response, next) {
+  if (
+    request.method === "POST" &&
+    request.path === "/api/auth/login-status"
+  ) {
+    next();
+    return;
+  }
+
   if (!unsafeMethods.has(request.method)) {
     next();
     return;
