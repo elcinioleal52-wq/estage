@@ -901,6 +901,31 @@ test(
           cookie: resetLogin.cookie,
         });
         assert.equal(staffList.response.status, 200);
+        if (path === "assessments") {
+          const staffCreate = await api(`/api/${path}`, {
+            method: "POST",
+            cookie: resetLogin.cookie,
+            csrfToken: resetLogin.data.csrfToken,
+            body: {},
+          });
+          assert.equal(staffCreate.response.status, 400);
+          assert.equal(staffCreate.data.error.code, "VALIDATION_ERROR");
+          const staffUpdate = await api(`/api/${path}/1`, {
+            method: "PATCH",
+            cookie: resetLogin.cookie,
+            csrfToken: resetLogin.data.csrfToken,
+            body: {},
+          });
+          assert.equal(staffUpdate.response.status, 400);
+          assert.equal(staffUpdate.data.error.code, "VALIDATION_ERROR");
+          const staffDelete = await api(`/api/${path}/1`, {
+            method: "DELETE",
+            cookie: resetLogin.cookie,
+            csrfToken: resetLogin.data.csrfToken,
+          });
+          assert.equal(staffDelete.response.status, 404);
+          continue;
+        }
         const staffCreate = await api(`/api/${path}`, {
           method: "POST",
           cookie: resetLogin.cookie,
@@ -2363,14 +2388,19 @@ test(
         assert.equal(result.response.status, 201, `${path} create as trainer: ${JSON.stringify(result.data)}`);
         return result.data;
       };
-      const createAssessmentFixture = async (data) => {
-        const [result] = await pool.execute(
-          `INSERT INTO assessments
-             (class_id, module_id, assessment_type_id, title, max_score, due_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [data.class_id, data.module_id, data.assessment_type_id, data.title, data.max_score, data.due_at],
+      const createAssessment = async (data) => {
+        const result = await api("/api/assessments", {
+          method: "POST",
+          cookie,
+          csrfToken,
+          body: data,
+        });
+        assert.equal(
+          result.response.status,
+          201,
+          `assessment create: ${JSON.stringify(result.data)}`,
         );
-        return { ...data, id: String(result.insertId) };
+        return result.data;
       };
       const updateAs = async (path, id, body, auth) => {
         const result = await api(`/api/${path}/${id}`, {
@@ -2506,6 +2536,56 @@ test(
       });
       assert.equal(overScaleAssessment.response.status, 403);
       assert.equal(overScaleAssessment.data.error.code, "FORBIDDEN");
+      const adminAssessmentCreate = await api("/api/assessments", {
+        method: "POST",
+        cookie: savedAdminAuth.cookie,
+        csrfToken: savedAdminAuth.csrfToken,
+        body: {
+          class_id: classRecord.id,
+          module_id: String(courseCurriculum.data.data[0].id),
+          assessment_type_id: String(assessmentTypeId),
+          title: "Admin cannot define an assessment",
+          max_score: "20.00",
+          due_at: "2027-03-01T09:00:00",
+        },
+      });
+      assert.equal(adminAssessmentCreate.response.status, 403);
+      assert.equal(adminAssessmentCreate.data.error.code, "FORBIDDEN");
+      const invalidAssessment = await api("/api/assessments", {
+        method: "POST",
+        cookie,
+        csrfToken,
+        body: {
+          class_id: classRecord.id,
+          module_id: String(courseCurriculum.data.data[0].id),
+          assessment_type_id: String(assessmentTypeId),
+          title: "Invalid assessment definition",
+          max_score: "21.00",
+          due_at: "2027-03-01T09:00:00",
+        },
+      });
+      assert.equal(invalidAssessment.response.status, 400);
+      assert.equal(invalidAssessment.data.error.code, "VALIDATION_ERROR");
+      const invalidAssessmentCount = await pool.execute(
+        "SELECT COUNT(*) AS total FROM assessments WHERE title = ?",
+        ["Invalid assessment definition"],
+      );
+      assert.equal(Number(invalidAssessmentCount[0][0].total), 0);
+      const mismatchedModuleAssessment = await api("/api/assessments", {
+        method: "POST",
+        cookie,
+        csrfToken,
+        body: {
+          class_id: classRecord.id,
+          module_id: String(foreignCourseModules.data.data[0].id),
+          assessment_type_id: String(assessmentTypeId),
+          title: "Mismatched class module",
+          max_score: "20.00",
+          due_at: "2027-03-01T09:00:00",
+        },
+      });
+      assert.equal(mismatchedModuleAssessment.response.status, 400);
+      assert.equal(mismatchedModuleAssessment.data.error.code, "VALIDATION_ERROR");
       const operatorDefinitionCreate = await api("/api/assessments", {
         method: "POST", cookie, csrfToken,
         body: {
@@ -2517,22 +2597,38 @@ test(
           due_at: "2027-03-01T09:00:00",
         },
       });
-      assert.equal(operatorDefinitionCreate.response.status, 403);
-      assert.equal(operatorDefinitionCreate.data.error.code, "FORBIDDEN");
+      assert.equal(operatorDefinitionCreate.response.status, 201);
+      const assessment = operatorDefinitionCreate.data;
+      const operatorDefinitionUpdate = await api(
+        `/api/assessments/${assessment.id}`,
+        {
+          method: "PATCH",
+          cookie,
+          csrfToken,
+          body: { title: "Updated assessment" },
+        },
+      );
+      assert.equal(operatorDefinitionUpdate.response.status, 200);
+      const assessmentList = await api("/api/assessments?limit=100", { cookie });
+      assert.equal(assessmentList.response.status, 200);
+      assert.ok(
+        assessmentList.data.data.some(
+          (item) =>
+            String(item.id) === String(assessment.id) &&
+            item.title === "Updated assessment",
+        ),
+      );
+      const [storedAssessment] = await pool.execute(
+        "SELECT title FROM assessments WHERE id = ?",
+        [assessment.id],
+      );
+      assert.equal(storedAssessment[0].title, "Updated assessment");
       const trainerDefinitionUpdate = await api("/api/assessments/1", {
         method: "PATCH", cookie: trainerAuth.cookie, csrfToken: trainerAuth.csrfToken,
         body: { title: "Unauthorized definition update" },
       });
       assert.equal(trainerDefinitionUpdate.response.status, 403);
       assert.equal(trainerDefinitionUpdate.data.error.code, "FORBIDDEN");
-      const assessment = await createAssessmentFixture({
-        class_id: classRecord.id,
-        module_id: String(courseCurriculum.data.data[0].id),
-        assessment_type_id: String(assessmentTypeId),
-        title: "Updated assessment",
-        max_score: "20.00",
-        due_at: "2027-03-01T09:00:00",
-      });
       assert.equal(
         (await api(`/api/assessments/${assessment.id}`, { cookie: trainerAuth.cookie }))
           .data.id,
@@ -2544,6 +2640,23 @@ test(
         enrollment_id: enrollment.id,
         score: "18.50",
       }, trainerAuth);
+      const assessmentDeleteWithResult = await api(
+        `/api/assessments/${assessment.id}`,
+        {
+          method: "DELETE",
+          cookie,
+          csrfToken,
+        },
+      );
+      assert.equal(assessmentDeleteWithResult.response.status, 409);
+      assert.equal(
+        assessmentDeleteWithResult.data.error.code,
+        "DELETE_RESTRICTED",
+      );
+      assert.equal(
+        (await api(`/api/assessments/${assessment.id}`, { cookie })).data.id,
+        assessment.id,
+      );
       const initialResultList = await api("/api/results?limit=100", {
         cookie,
       });
@@ -2599,7 +2712,7 @@ test(
         class_id: secondCourseClass.id,
         student_id: student.id,
       });
-      const secondCourseAssessment = await createAssessmentFixture({
+      const secondCourseAssessment = await createAssessment({
         class_id: secondCourseClass.id,
         module_id: String(foreignCourseModules.data.data[0].id),
         assessment_type_id: String(assessmentTypeId),
@@ -2654,7 +2767,7 @@ test(
         class_id: classRecord.id,
         student_id: orphanStudent.id,
       });
-      const orphanAssessment = await createAssessmentFixture({
+      const orphanAssessment = await createAssessment({
         class_id: classRecord.id,
         module_id: String(courseCurriculum.data.data[0].id),
         assessment_type_id: String(assessmentTypeId),
@@ -2727,7 +2840,7 @@ test(
         ).score,
         "0.00",
       );
-      const assessmentTwo = await createAssessmentFixture({
+      const assessmentTwo = await createAssessment({
         class_id: classRecord.id,
         module_id: String(courseCurriculum.data.data[1].id),
         assessment_type_id: String(assessmentTypeId),
@@ -2837,6 +2950,22 @@ test(
       );
       assert.equal(gradebookSubmit.response.status, 200);
       assert.equal(gradebookSubmit.data.submitted, 1);
+      const submittedAssessmentEdit = await api(
+        `/api/assessments/${assessment.id}`,
+        {
+          method: "PATCH",
+          cookie,
+          csrfToken,
+          body: { max_score: "19.00" },
+        },
+      );
+      assert.equal(submittedAssessmentEdit.response.status, 409);
+      assert.equal(submittedAssessmentEdit.data.error.code, "ASSESSMENT_LOCKED");
+      const [lockedAssessment] = await pool.execute(
+        "SELECT max_score FROM assessments WHERE id = ?",
+        [assessment.id],
+      );
+      assert.equal(Number(lockedAssessment[0].max_score), 20);
       const secondGradebookSubmit = await api(
         `/api/academic/assessments/${assessmentTwo.id}/submit`,
         {
@@ -2858,6 +2987,15 @@ test(
         },
       );
       assert.equal(trainerCannotPublish.response.status, 403);
+      const adminCannotPublish = await api(
+        `/api/academic/assessments/${assessment.id}/publish`,
+        {
+          method: "POST",
+          cookie: savedAdminAuth.cookie,
+          csrfToken: savedAdminAuth.csrfToken,
+        },
+      );
+      assert.equal(adminCannotPublish.response.status, 403);
       const operatorCannotEditResult = await api(`/api/results/${result.id}`, {
         method: "PATCH",
         cookie: operatorAuth.cookie,

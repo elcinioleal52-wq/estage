@@ -12,16 +12,14 @@ export function pedagogicalPolicy(table) {
     const method = request.method;
     const adminOrStaff = role === "admin" || role === "institution_staff";
 
-    if (["attendance", "assessments", "results"].includes(table)) {
+    if (["attendance", "results"].includes(table)) {
       if (adminOrStaff && method !== "GET") {
         next(new ApiError(403, "FORBIDDEN", "Pedagogical records are read-only for administrators and institution staff."));
         return;
       }
-      if (role === "trainer") {
-        if (method === "DELETE") {
-          next(new ApiError(403, "FORBIDDEN", "Trainers cannot delete pedagogical records."));
-          return;
-        }
+      if (role === "trainer" && method === "DELETE") {
+        next(new ApiError(403, "FORBIDDEN", "Trainers cannot delete pedagogical records."));
+        return;
       }
     }
 

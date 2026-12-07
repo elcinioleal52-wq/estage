@@ -9,10 +9,11 @@ e resultados. O frontend e a API são servidos pela mesma aplicação Express.
 - **Administrador (`admin`):** gere utilizadores, parâmetros académicos e
   recursos da instituição.
 - **Operador (`institution_staff`):** gere cursos, módulos, formadores,
-  formandos, turmas, inscrições e atribuições; acompanha sessões, valida e
-  publica pautas e confirma conclusões elegíveis.
-- **Formador (`trainer`):** consulta as turmas que lhe estão atribuídas,
-  regista presenças e gere avaliações e pautas dentro do fluxo autorizado.
+  formandos, turmas, inscrições, atribuições e definições de avaliação;
+  acompanha sessões, valida e publica pautas e confirma conclusões elegíveis.
+- **Formador (`trainer`):** consulta as turmas e definições de avaliação que
+  lhe estão atribuídas, regista presenças e resultados e submete pautas para
+  validação; não cria nem altera definições de avaliação.
 - **Formando:** não tem conta nem portal de acesso nesta versão. Os seus dados
   académicos são geridos por operadores e formadores.
 

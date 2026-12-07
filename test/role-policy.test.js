@@ -30,12 +30,16 @@ test("admin cannot perform academic writes while the operator can", () => {
   assert.equal(evaluate("classes", "institution_staff", "POST").continued, true);
 });
 
-test("assessment definitions are read-only through generic routes for every profile", () => {
-  for (const role of ["admin", "institution_staff", "trainer"]) {
+test("only the institution operator can manage assessment definitions", () => {
+  for (const role of ["admin", "trainer"]) {
     assert.equal(evaluate("assessments", role, "GET").continued, true);
     for (const method of ["POST", "PATCH", "DELETE"]) {
       assert.equal(evaluate("assessments", role, method).error?.status, 403, `${role} ${method}`);
     }
+  }
+  assert.equal(evaluate("assessments", "institution_staff", "GET").continued, true);
+  for (const method of ["POST", "PATCH", "DELETE"]) {
+    assert.equal(evaluate("assessments", "institution_staff", method).continued, true);
   }
 });
 

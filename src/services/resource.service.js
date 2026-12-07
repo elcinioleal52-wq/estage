@@ -225,6 +225,60 @@ export function createResourceService(pool, definition, { now = () => new Date()
     }
   }
 
+  async function validateAssessmentDefinition(data, current = null) {
+    const classId = data.class_id ?? current?.class_id;
+    const moduleId = data.module_id ?? current?.module_id;
+    const assessmentTypeId =
+      data.assessment_type_id ?? current?.assessment_type_id;
+    const maxScore = data.max_score ?? current?.max_score;
+
+    if (moduleId) {
+      const [moduleRows] = await pool.execute(
+        `SELECT cm.course_id
+         FROM course_modules cm
+         JOIN classes c ON c.id = ?
+         WHERE cm.id = ? AND cm.course_id = c.course_id
+         LIMIT 1`,
+        [classId, moduleId],
+      );
+      if (moduleRows.length === 0) {
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          "The assessment module must belong to the selected class course.",
+        );
+      }
+    }
+
+    if (assessmentTypeId) {
+      const [typeRows] = await pool.execute(
+        "SELECT id FROM assessment_types WHERE id = ? AND is_active = TRUE LIMIT 1",
+        [assessmentTypeId],
+      );
+      if (typeRows.length === 0) {
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          "The assessment type is invalid or inactive.",
+        );
+      }
+    }
+
+    const [settingsRows] = await pool.execute(
+      "SELECT default_assessment_max_score FROM academic_settings WHERE id = 1",
+    );
+    if (
+      settingsRows[0] &&
+      Number(maxScore) > Number(settingsRows[0].default_assessment_max_score)
+    ) {
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "The assessment maximum exceeds the configured scale.",
+      );
+    }
+  }
+
   async function validateEnrollmentCreate(data, authUser) {
     if (authUser?.role !== "institution_staff") {
       throw new ApiError(
@@ -307,6 +361,9 @@ export function createResourceService(pool, definition, { now = () => new Date()
         throw new ApiError(403, "FORBIDDEN", "Only the operator can close a session using the dedicated close action.");
       }
       await assertLifecycleFieldsAvailable(definition.table, data);
+      if (definition.table === "assessments") {
+        await validateAssessmentDefinition(data);
+      }
       if (definition.table === "lessons") {
         scheduleLock = await acquireScheduleLock(pool);
         queryExecutor = scheduleLock.connection;
@@ -333,39 +390,6 @@ export function createResourceService(pool, definition, { now = () => new Date()
           }
           if (new Date(lessonRows[0].starts_at).getTime() > Date.now()) {
             throw new ApiError(409, "SESSION_NOT_STARTED", "Attendance cannot be recorded before the session starts.");
-          }
-        }
-        if (definition.table === "assessments") {
-          if (data.module_id) {
-            const [moduleRows] = await pool.execute(
-              `SELECT cm.course_id
-               FROM course_modules cm
-               JOIN classes c ON c.id = ?
-               WHERE cm.id = ? AND cm.course_id = c.course_id
-               LIMIT 1`,
-              [data.class_id, data.module_id],
-            );
-            if (moduleRows.length === 0) {
-              throw new ApiError(403, "FORBIDDEN", "The module is outside the requested class course.");
-            }
-          }
-          if (data.assessment_type_id) {
-            const [typeRows] = await pool.execute(
-              "SELECT id FROM assessment_types WHERE id = ? AND is_active = TRUE LIMIT 1",
-              [data.assessment_type_id],
-            );
-            if (typeRows.length === 0) {
-              throw new ApiError(400, "VALIDATION_ERROR", "The assessment type is invalid or inactive.");
-            }
-          }
-          const [settingsRows] = await pool.execute(
-            "SELECT default_assessment_max_score FROM academic_settings WHERE id = 1",
-          );
-          if (
-            settingsRows[0] &&
-            Number(data.max_score) > Number(settingsRows[0].default_assessment_max_score)
-          ) {
-            throw new ApiError(400, "VALIDATION_ERROR", "The assessment maximum exceeds the configured scale.");
           }
         }
         if (definition.table === "attendance") {
@@ -458,6 +482,7 @@ export function createResourceService(pool, definition, { now = () => new Date()
         }
         if (definition.table === "assessments") {
           await assertAssessmentEditable(keyValues.id);
+          await validateAssessmentDefinition(data, current);
         }
         if (definition.table === "results" && current.status !== "draft") {
           throw new ApiError(
@@ -505,39 +530,6 @@ export function createResourceService(pool, definition, { now = () => new Date()
             }
             if (new Date(lessonRows[0].starts_at).getTime() > Date.now()) {
               throw new ApiError(409, "SESSION_NOT_STARTED", "Attendance cannot be recorded before the session starts.");
-            }
-          }
-          if (definition.table === "assessments") {
-            const moduleId = data.module_id ?? current.module_id;
-            if (moduleId) {
-              const [moduleRows] = await pool.execute(
-                `SELECT cm.course_id
-                 FROM course_modules cm JOIN classes c ON c.id = ?
-                 WHERE cm.id = ? AND cm.course_id = c.course_id LIMIT 1`,
-                [classId, moduleId],
-              );
-              if (moduleRows.length === 0) {
-                throw new ApiError(403, "FORBIDDEN", "The module is outside the requested class course.");
-              }
-            }
-            const typeId = data.assessment_type_id ?? current.assessment_type_id;
-            if (typeId) {
-              const [typeRows] = await pool.execute(
-                "SELECT id FROM assessment_types WHERE id = ? AND is_active = TRUE LIMIT 1",
-                [typeId],
-              );
-              if (typeRows.length === 0) {
-                throw new ApiError(400, "VALIDATION_ERROR", "The assessment type is invalid or inactive.");
-              }
-            }
-            const [settingsRows] = await pool.execute(
-              "SELECT default_assessment_max_score FROM academic_settings WHERE id = 1",
-            );
-            if (
-              settingsRows[0] &&
-              Number(data.max_score ?? current.max_score) > Number(settingsRows[0].default_assessment_max_score)
-            ) {
-              throw new ApiError(400, "VALIDATION_ERROR", "The assessment maximum exceeds the configured scale.");
             }
           }
           if (definition.table === "results") {

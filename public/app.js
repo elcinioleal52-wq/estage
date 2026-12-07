@@ -1414,7 +1414,7 @@ function canCreateModule(page) {
   ];
   if (role === "admin") return !operatorManaged.includes(page);
   if (role === "institution_staff") {
-    return !["users", "attendance", "assessments", "results"].includes(page);
+    return !["users", "attendance", "results"].includes(page);
   }
   if (role === "trainer") return false;
   return false;
@@ -1428,7 +1428,7 @@ function canEditModule(page) {
   ];
   if (role === "admin") return !operatorManaged.includes(page);
   if (role === "institution_staff")
-    return !["users", "attendance", "assessments", "results"].includes(page);
+    return !["users", "attendance", "results"].includes(page);
   if (role === "trainer") return ["attendance", "results"].includes(page);
   return false;
 }
@@ -3708,8 +3708,8 @@ async function openResourceForm(page, record = null, onCreated = null) {
               `<option value="${escapeHtml(module.id)}" ${String(module.id) === selected ? "selected" : ""}>${escapeHtml(module.name)}</option>`,
           )
           .join("")}`;
-        moduleSelect.__searchableSelect?.refresh();
         moduleSelect.disabled = curriculum.data.length === 0;
+        moduleSelect.__searchableSelect?.refresh();
       } catch (error) {
         moduleSelect.innerHTML =
           '<option value="">Não foi possível carregar módulos</option>';

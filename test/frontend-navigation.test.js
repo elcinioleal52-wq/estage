@@ -43,8 +43,23 @@ test("frontend only exposes academic write actions to their permitted roles", ()
   assert.match(appSource, /if \(role === "admin"\) return !operatorManaged\.includes\(page\);/);
   assert.match(appSource, /if \(role === "trainer"\) return false;/);
   assert.match(appSource, /if \(role === "trainer"\) return \["attendance", "results"\]\.includes\(page\);/);
+  assert.match(appSource, /return !\["users", "attendance", "results"\]\.includes\(page\);/);
+  assert.equal(
+    appSource.match(/!\["users", "attendance", "results"\]\.includes\(page\)/g)?.length,
+    2,
+  );
   assert.match(appSource, /options: \["pending", "confirmed", "cancelled", "completed", "deserted"\]/);
   assert.match(appSource, /page === "enrollments" && field\.name === "status" && !existing/);
+});
+
+test("assessment module selector refreshes after its enabled state is updated", () => {
+  const assessmentForm = appSource.slice(
+    appSource.lastIndexOf('if (page === "assessments")'),
+  );
+  assert.match(
+    assessmentForm,
+    /moduleSelect\.disabled = curriculum\.data\.length === 0;\s*moduleSelect\.__searchableSelect\?\.refresh\(\);/,
+  );
 });
 
 test("large relation selects use the reusable searchable select behavior", () => {
