@@ -2487,6 +2487,12 @@ test(
         csrfToken: trainerAuth.csrfToken,
       });
       assert.equal(genericAttendanceDelete.response.status, 403);
+      const [attendanceAfterGenericDelete] = await pool.execute(
+        "SELECT id, status FROM attendance WHERE id = ?",
+        [attendanceId],
+      );
+      assert.equal(attendanceAfterGenericDelete.length, 1);
+      assert.equal(attendanceAfterGenericDelete[0].status, "present");
       const [foreignAttendanceRecord] = await pool.execute(
         `INSERT INTO attendance (class_id, lesson_id, enrollment_id, status)
          VALUES (?, ?, ?, 'present')`,
@@ -3614,7 +3620,23 @@ test(
             csrfToken,
           });
           await pool.execute("DELETE FROM notifications WHERE user_id = ?", [operatorId]);
-          await pool.execute("DELETE FROM users WHERE id = ?", [operatorId]);
+          const [userHistory] = await pool.execute(
+            `SELECT id FROM attendance_corrections WHERE changed_by = ?
+             UNION ALL
+             SELECT id FROM financial_audit_log WHERE actor_user_id = ?
+             UNION ALL
+             SELECT id FROM financial_user_permissions WHERE user_id = ?
+             LIMIT 1`,
+            [operatorId, operatorId, operatorId],
+          );
+          if (userHistory.length > 0) {
+            await assert.rejects(
+              pool.execute("DELETE FROM users WHERE id = ?", [operatorId]),
+              (error) => error.code === "ER_ROW_IS_REFERENCED_2",
+            );
+          } else {
+            await pool.execute("DELETE FROM users WHERE id = ?", [operatorId]);
+          }
         }
         cookie = savedAdminAuth.cookie;
         csrfToken = savedAdminAuth.csrfToken;
