@@ -101,6 +101,21 @@ test("academic workflow migration adds settings, publication history, and notifi
   assert.match(migration, /trg_results_submission_before_update/);
 });
 
+test("attendance correction migration records immutable, justified history", async () => {
+  const migration = await readFile(
+    new URL("../database/migrations/016_attendance_correction_history.sql", import.meta.url),
+    "utf8",
+  );
+  const statements = parseSqlStatements(migration);
+  assert.equal(statements.length, 3);
+  assert.match(statements[0], /CREATE TABLE attendance_corrections/);
+  assert.match(statements[0], /FOREIGN KEY \(attendance_id\) REFERENCES attendance \(id\)/);
+  assert.match(statements[0], /FOREIGN KEY \(changed_by\) REFERENCES users \(id\)/);
+  assert.match(statements[0], /reason VARCHAR\(1000\) NOT NULL/);
+  assert.match(migration, /trg_attendance_corrections_before_update/);
+  assert.match(migration, /trg_attendance_corrections_before_delete/);
+});
+
 test("lesson curriculum migration associates training time with a module and type", async () => {
   const migration = await readFile(
     new URL("../database/migrations/008_lesson_curriculum.sql", import.meta.url),

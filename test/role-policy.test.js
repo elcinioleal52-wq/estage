@@ -43,8 +43,14 @@ test("only the institution operator can manage assessment definitions", () => {
   }
 });
 
-test("only trainers can write attendance and draft result records through generic routes", () => {
-  for (const table of ["attendance", "results"]) {
+test("attendance writes only use the controlled session sheet; results stay trainer-managed", () => {
+  for (const role of ["admin", "institution_staff", "trainer"]) {
+    assert.equal(evaluate("attendance", role, "GET").continued, true);
+    for (const method of ["POST", "PATCH", "DELETE"]) {
+      assert.equal(evaluate("attendance", role, method).error?.status, 403, `${role} ${method}`);
+    }
+  }
+  for (const table of ["results"]) {
     for (const role of ["admin", "institution_staff"]) {
       assert.equal(evaluate(table, role, "GET").continued, true);
       for (const method of ["POST", "PATCH", "DELETE"]) {

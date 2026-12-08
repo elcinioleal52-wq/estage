@@ -1944,7 +1944,7 @@ async function loadAttendanceEnrollments() {
   if (!select) return;
   try {
     const payload = await api.request("/enrollments", {
-      query: { limit: 100, offset: 0, status: "enrolled" },
+      query: { limit: 100, offset: 0, status: "confirmed" },
     });
     select.innerHTML = `<option value="">Selecione…</option>${payload.data
       .map(
@@ -1998,10 +1998,34 @@ async function openAttendanceSheet(lessonId, onSaved) {
     showToast(error.message, "error");
     return;
   }
-  const editable =
-    state.user.role === "trainer" &&
-    !payload.lesson.closed_at &&
-    !["cancelled", "suspended"].includes(payload.lesson.status);
+  const editable = payload.lesson.can_edit === true;
+  const editNotice = payload.lesson.closed_at ||
+    ["completed", "cancelled", "suspended"].includes(payload.lesson.status)
+    ? "Sessão encerrada ou excluída; pauta apenas para consulta."
+    : new Date(String(payload.lesson.ends_at).replace(" ", "T")).getTime() > Date.now()
+      ? "A pauta fica disponível para registo após o término da sessão."
+      : editable
+        ? ""
+        : "Perfil sem autorização para alterar esta pauta.";
+  const historyMarkup = payload.history.length
+    ? `<section class="panel workflow-panel">
+        <div class="panel-heading"><div><span class="eyebrow">Rastreabilidade</span><h3>Histórico de correções</h3></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Formando</th><th>Estado anterior</th><th>Novo estado</th><th>Responsável</th><th>Data</th><th>Justificação</th></tr></thead>
+          <tbody>${payload.history
+            .map((item) => `<tr>
+              <td>${escapeHtml(item.student)}</td>
+              <td>${escapeHtml(statusLabel(item.previous_status))}</td>
+              <td>${escapeHtml(statusLabel(item.new_status))}</td>
+              <td>${escapeHtml(item.changed_by)}</td>
+              <td>${escapeHtml(formatDateTime(item.changed_at))}</td>
+              <td>${escapeHtml(item.reason)}</td>
+            </tr>`)
+            .join("")}</tbody>
+        </table></div>
+        <p>São apresentadas até 100 correções recentes.</p>
+      </section>`
+    : "";
   const dialog = document.createElement("dialog");
   dialog.className = "form-dialog";
   dialog.innerHTML = `<form class="form-card" id="attendance-sheet-form">
@@ -2014,7 +2038,7 @@ async function openAttendanceSheet(lessonId, onSaved) {
         ? `<div class="attendance-sheet">${payload.students
             .map(
               (student) => `
-      <label class="attendance-row"><span>${escapeHtml(student.name)}</span><select name="attendance-${escapeHtml(student.enrollment_id)}" data-enrollment-id="${escapeHtml(student.enrollment_id)}" ${editable ? "required" : "disabled"}>
+      <label class="attendance-row"><span>${escapeHtml(student.name)}</span><select name="attendance-${escapeHtml(student.enrollment_id)}" data-enrollment-id="${escapeHtml(student.enrollment_id)}" data-original-status="${escapeHtml(student.status ?? "")}" data-expected-updated-at="${escapeHtml(student.updated_at ?? "")}" ${editable ? "required" : "disabled"}>
         <option value="">${editable ? "Escolha o estado" : "Sem registo"}</option>
         ${["present", "absent", "late", "excused", "justified"]
           .map(
@@ -2030,7 +2054,9 @@ async function openAttendanceSheet(lessonId, onSaved) {
             "A turma ainda não tem formandos inscritos.",
           )
     }
-    <div class="form-footer"><span>${payload.lesson.closed_at ? "Sessão encerrada; pauta apenas para consulta." : ""}</span>
+    ${editable ? `<label class="field"><span>Justificação da correção (obrigatória ao alterar presenças)</span><textarea name="reason" maxlength="1000" rows="3"></textarea></label>` : ""}
+    ${historyMarkup}
+    <div class="form-footer"><span>${escapeHtml(editNotice)}</span>
       ${editable ? '<button class="button button-primary" type="submit">Guardar presenças</button>' : ""}
     </div>
   </form>`;
@@ -2055,17 +2081,32 @@ async function openAttendanceSheet(lessonId, onSaved) {
       ].map((select) => ({
         enrollment_id: select.dataset.enrollmentId,
         status: select.value,
+        expected_updated_at: select.dataset.expectedUpdatedAt || null,
       }));
+      const reason = event.currentTarget.elements.namedItem("reason")?.value.trim();
+      const hasCorrections = [...event.currentTarget.querySelectorAll("[data-enrollment-id]")]
+        .some((select) =>
+          select.dataset.expectedUpdatedAt &&
+          select.dataset.originalStatus !== select.value,
+        );
+      if (hasCorrections && !reason) {
+        const errorTarget = dialog.querySelector("#attendance-sheet-error");
+        errorTarget.textContent = "Indique a justificação para alterar presenças já registadas.";
+        errorTarget.classList.add("visible");
+        return;
+      }
       button.disabled = true;
       try {
         const saved = await api.request(
           `/academic/sessions/${lessonId}/attendance`,
           {
             method: "PUT",
-            body: { entries },
+            body: { entries, ...(reason ? { reason } : {}) },
           },
         );
-        showToast(`${saved.saved} presenças guardadas.`);
+        showToast(
+          `${saved.saved} presenças guardadas.${saved.corrected ? ` ${saved.corrected} correção(ões) registada(s) no histórico.` : ""}`,
+        );
         close();
         await onSaved?.();
       } catch (error) {

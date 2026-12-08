@@ -114,6 +114,16 @@ test("attendance links to an existing session without exposing session managemen
   assert.match(appSource, /Registe presenças para uma sessão existente/);
 });
 
+test("attendance corrections require justification and show immutable history", () => {
+  assert.match(appSource, /const editable = payload\.lesson\.can_edit === true/);
+  assert.match(appSource, /data-expected-updated-at=/);
+  assert.match(appSource, /Justificação da correção \(obrigatória ao alterar presenças\)/);
+  assert.match(appSource, /historyMarkup = payload\.history\.length/);
+  assert.match(appSource, /expected_updated_at: select\.dataset\.expectedUpdatedAt \|\| null/);
+  assert.match(appSource, /if \(hasCorrections && !reason\)/);
+  assert.match(appSource, /query: \{ limit: 100, offset: 0, status: "confirmed" \}/);
+});
+
 test("course forms support curriculum editing and ordered module presentation", () => {
   assert.match(appSource, /Plano curricular/);
   assert.match(appSource, /data-add-curriculum-module/);

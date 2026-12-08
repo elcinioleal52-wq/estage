@@ -2412,13 +2412,64 @@ test(
         assert.equal(result.response.status, 200, `${path} update as trainer`);
         return result.data;
       };
-      const attendance = await createAs("attendance", {
-        class_id: classRecord.id,
-        lesson_id: lesson.id,
-        enrollment_id: enrollment.id,
-        status: "present",
-      }, trainerAuth);
-      const attendanceMove = await api(`/api/attendance/${attendance.id}`, {
+      const genericAttendanceCreate = await api("/api/attendance", {
+        method: "POST",
+        cookie: trainerAuth.cookie,
+        csrfToken: trainerAuth.csrfToken,
+        body: {
+          class_id: classRecord.id,
+          lesson_id: lesson.id,
+          enrollment_id: enrollment.id,
+          status: "present",
+        },
+      });
+      assert.equal(genericAttendanceCreate.response.status, 403);
+      const initialAttendanceSheet = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        { cookie: trainerAuth.cookie },
+      );
+      assert.equal(initialAttendanceSheet.response.status, 200);
+      assert.equal(initialAttendanceSheet.data.lesson.can_edit, true);
+      const attendanceSave = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        {
+          method: "PUT",
+          cookie: trainerAuth.cookie,
+          csrfToken: trainerAuth.csrfToken,
+          body: {
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "present",
+              expected_updated_at: null,
+            }],
+          },
+        },
+      );
+      assert.equal(attendanceSave.response.status, 200);
+      assert.equal(attendanceSave.data.corrected, 0);
+      const [[attendanceRecord]] = await pool.execute(
+        "SELECT id, status, updated_at FROM attendance WHERE lesson_id = ? AND enrollment_id = ?",
+        [lesson.id, enrollment.id],
+      );
+      const attendanceId = String(attendanceRecord.id);
+      const attendance = { id: attendanceId };
+      const malformedAttendanceSheet = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        {
+          method: "PUT",
+          cookie: trainerAuth.cookie,
+          csrfToken: trainerAuth.csrfToken,
+          body: {
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "present",
+            }],
+          },
+        },
+      );
+      assert.equal(malformedAttendanceSheet.response.status, 400);
+      assert.equal(malformedAttendanceSheet.data.error.code, "VALIDATION_ERROR");
+      const attendanceMove = await api(`/api/attendance/${attendanceId}`, {
         method: "PATCH",
         cookie: trainerAuth.cookie,
         csrfToken: trainerAuth.csrfToken,
@@ -2430,6 +2481,12 @@ test(
         },
       });
       assert.equal(attendanceMove.response.status, 403);
+      const genericAttendanceDelete = await api(`/api/attendance/${attendanceId}`, {
+        method: "DELETE",
+        cookie: trainerAuth.cookie,
+        csrfToken: trainerAuth.csrfToken,
+      });
+      assert.equal(genericAttendanceDelete.response.status, 403);
       const [foreignAttendanceRecord] = await pool.execute(
         `INSERT INTO attendance (class_id, lesson_id, enrollment_id, status)
          VALUES (?, ?, ?, 'present')`,
@@ -2467,16 +2524,122 @@ test(
         foreignAttendanceRecord.insertId,
       ]);
       assert.equal(
-        (await api(`/api/attendance/${attendance.id}`, { cookie: trainerAuth.cookie }))
+        (await api(`/api/attendance/${attendanceId}`, { cookie: trainerAuth.cookie }))
           .data.id,
-        attendance.id,
+        attendanceId,
       );
       const otherTrainerAttendance = await api(
         `/api/academic/sessions/${lesson.id}/attendance`,
         { cookie: otherTrainerAuth.cookie },
       );
       assert.equal(otherTrainerAttendance.response.status, 403);
-      await updateAs("attendance", attendance.id, { status: "late" }, trainerAuth);
+      const missingJustification = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        {
+          method: "PUT",
+          cookie: trainerAuth.cookie,
+          csrfToken: trainerAuth.csrfToken,
+          body: {
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "late",
+              expected_updated_at: attendanceRecord.updated_at,
+            }],
+          },
+        },
+      );
+      assert.equal(missingJustification.response.status, 400);
+      assert.equal(missingJustification.data.error.code, "VALIDATION_ERROR");
+      const unchangedAttendance = await pool.execute(
+        "SELECT status FROM attendance WHERE id = ?",
+        [attendanceId],
+      );
+      assert.equal(unchangedAttendance[0][0].status, "present");
+      const trainerCorrection = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        {
+          method: "PUT",
+          cookie: trainerAuth.cookie,
+          csrfToken: trainerAuth.csrfToken,
+          body: {
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "late",
+              expected_updated_at: attendanceRecord.updated_at,
+            }],
+            reason: "Registo corrigido após confirmação da presença.",
+          },
+        },
+      );
+      assert.equal(trainerCorrection.response.status, 200);
+      assert.equal(trainerCorrection.data.corrected, 1);
+      const [savedAttendanceCorrection] = await pool.execute(
+        `SELECT ac.previous_status, ac.new_status, ac.reason, u.email AS changed_by
+         FROM attendance_corrections ac
+         JOIN users u ON u.id = ac.changed_by
+         WHERE ac.attendance_id = ?`,
+        [attendanceId],
+      );
+      assert.equal(savedAttendanceCorrection[0].previous_status, "present");
+      assert.equal(savedAttendanceCorrection[0].new_status, "late");
+      assert.equal(savedAttendanceCorrection[0].reason, "Registo corrigido após confirmação da presença.");
+      assert.equal(savedAttendanceCorrection[0].changed_by, trainerEmail);
+      const [[historyEntry]] = await pool.execute(
+        "SELECT id FROM attendance_corrections WHERE attendance_id = ?",
+        [attendanceId],
+      );
+      await assert.rejects(
+        pool.execute(
+          "UPDATE attendance_corrections SET reason = 'Edited history' WHERE id = ?",
+          [historyEntry.id],
+        ),
+        (error) => error.sqlState === "45000",
+      );
+      await assert.rejects(
+        pool.execute("DELETE FROM attendance_corrections WHERE id = ?", [historyEntry.id]),
+        (error) => error.sqlState === "45000",
+      );
+      const staleAttendanceSave = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        {
+          method: "PUT",
+          cookie: trainerAuth.cookie,
+          csrfToken: trainerAuth.csrfToken,
+          body: {
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "absent",
+              expected_updated_at: attendanceRecord.updated_at,
+            }],
+            reason: "Tentativa com pauta desatualizada.",
+          },
+        },
+      );
+      assert.equal(staleAttendanceSave.response.status, 409);
+      assert.equal(staleAttendanceSave.data.error.code, "ATTENDANCE_CONFLICT");
+      const futureAttendanceSheet = await api(
+        `/api/academic/sessions/${futureLesson.id}/attendance`,
+        { cookie: trainerAuth.cookie },
+      );
+      assert.equal(futureAttendanceSheet.response.status, 200);
+      assert.equal(futureAttendanceSheet.data.lesson.can_edit, false);
+      const futureAttendanceSave = await api(
+        `/api/academic/sessions/${futureLesson.id}/attendance`,
+        {
+          method: "PUT",
+          cookie: trainerAuth.cookie,
+          csrfToken: trainerAuth.csrfToken,
+          body: {
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "present",
+              expected_updated_at: null,
+            }],
+          },
+        },
+      );
+      assert.equal(futureAttendanceSave.response.status, 409);
+      assert.equal(futureAttendanceSave.data.error.code, "SESSION_NOT_FINISHED");
       const activeAssessmentTypes = await api("/api/academic/assessment-types", {
         cookie: trainerAuth.cookie,
       });
@@ -2858,6 +3021,47 @@ test(
         cookie,
         csrfToken,
       };
+      const attendanceOperatorEmail = "integration-crud-operator@example.invalid";
+      const attendanceOperatorPassword = "integration-crud-operator-password";
+      const attendanceOperatorHash = await bcrypt.hash(
+        attendanceOperatorPassword,
+        4,
+      );
+      const [[existingAttendanceOperator]] = await pool.execute(
+        "SELECT id FROM users WHERE email = ? AND role = 'institution_staff' LIMIT 1",
+        [attendanceOperatorEmail],
+      );
+      if (existingAttendanceOperator) {
+        await pool.execute(
+          "UPDATE users SET password_hash = ?, is_active = 1 WHERE id = ?",
+          [attendanceOperatorHash, existingAttendanceOperator.id],
+        );
+      } else {
+        const attendanceOperator = await api("/api/users", {
+          method: "POST",
+          cookie: operatorAuth.cookie,
+          csrfToken: operatorAuth.csrfToken,
+          body: {
+            email: attendanceOperatorEmail,
+            password: attendanceOperatorPassword,
+            role: "institution_staff",
+            is_active: true,
+          },
+        });
+        assert.equal(attendanceOperator.response.status, 201);
+      }
+      const attendanceOperatorCsrf = await getCsrf();
+      const attendanceOperatorLogin = await login(
+        attendanceOperatorEmail,
+        attendanceOperatorPassword,
+        attendanceOperatorCsrf.cookie,
+        attendanceOperatorCsrf.csrfToken,
+      );
+      assert.equal(attendanceOperatorLogin.response.status, 200);
+      const attendanceOperatorAuth = {
+        cookie: attendanceOperatorLogin.cookie,
+        csrfToken: attendanceOperatorLogin.data.csrfToken,
+      };
       const readOnlyStaffLogin = { ...operatorAuth, data: { csrfToken } };
       const adminSettings = await api("/api/academic/settings", { cookie });
       assert.equal(adminSettings.response.status, 200);
@@ -2914,7 +3118,11 @@ test(
           cookie: trainerAuth.cookie,
           csrfToken: trainerAuth.csrfToken,
           body: {
-            entries: [{ enrollment_id: enrollment.id, status: "present" }],
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "present",
+              expected_updated_at: null,
+            }],
           },
         },
       );
@@ -2926,16 +3134,54 @@ test(
       );
       assert.equal(attendanceSheet.response.status, 200);
       assert.equal(attendanceSheet.data.students[0].status, "late");
+      const operatorSheetBeforeCorrection = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        { cookie: attendanceOperatorAuth.cookie },
+      );
+      assert.equal(operatorSheetBeforeCorrection.data.lesson.can_edit, true);
       const attendanceBeforeClose = await api(
         `/api/academic/sessions/${lesson.id}/attendance`,
         {
           method: "PUT",
-          cookie: trainerAuth.cookie,
-          csrfToken: trainerAuth.csrfToken,
-          body: { entries: [{ enrollment_id: enrollment.id, status: "present" }] },
+          cookie: attendanceOperatorAuth.cookie,
+          csrfToken: attendanceOperatorAuth.csrfToken,
+          body: {
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "present",
+              expected_updated_at: operatorSheetBeforeCorrection.data.students[0].updated_at,
+            }],
+            reason: "Correção validada pelo operador.",
+          },
         },
       );
       assert.equal(attendanceBeforeClose.response.status, 200);
+      assert.equal(attendanceBeforeClose.data.corrected, 1);
+      const operatorHistory = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        { cookie: attendanceOperatorAuth.cookie },
+      );
+      assert.equal(operatorHistory.response.status, 200);
+      assert.equal(operatorHistory.data.history.length, 2);
+      assert.equal(operatorHistory.data.history[0].changed_by, attendanceOperatorEmail);
+      assert.equal(operatorHistory.data.history[0].reason, "Correção validada pelo operador.");
+      const adminAttendanceCorrection = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        {
+          method: "PUT",
+          cookie: savedAdminAuth.cookie,
+          csrfToken: savedAdminAuth.csrfToken,
+          body: {
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "absent",
+              expected_updated_at: operatorHistory.data.students[0].updated_at,
+            }],
+            reason: "Tentativa não autorizada pelo administrador.",
+          },
+        },
+      );
+      assert.equal(adminAttendanceCorrection.response.status, 403);
 
       const gradebookSubmit = await api(
         `/api/academic/assessments/${assessment.id}/submit`,
@@ -3079,12 +3325,24 @@ test(
         `/api/academic/sessions/${lesson.id}/attendance`,
         {
           method: "PUT",
-          cookie: trainerAuth.cookie,
-          csrfToken: trainerAuth.csrfToken,
-          body: { entries: [{ enrollment_id: enrollment.id, status: "absent" }] },
+          cookie: attendanceOperatorAuth.cookie,
+          csrfToken: attendanceOperatorAuth.csrfToken,
+          body: {
+            entries: [{
+              enrollment_id: enrollment.id,
+              status: "absent",
+              expected_updated_at: operatorHistory.data.students[0].updated_at,
+            }],
+            reason: "Tentativa de alteração após o encerramento.",
+          },
         },
       );
       assert.equal(afterCloseAttendance.response.status, 409);
+      const afterCloseSheet = await api(
+        `/api/academic/sessions/${lesson.id}/attendance`,
+        { cookie: trainerAuth.cookie },
+      );
+      assert.equal(afterCloseSheet.data.lesson.can_edit, false);
       const attendanceSummary = await api(
         `/api/academic/attendance-summary?class_id=${classRecord.id}&enrollment_id=${enrollment.id}`,
         { cookie: trainerAuth.cookie },
@@ -3355,10 +3613,8 @@ test(
             cookie,
             csrfToken,
           });
-          if (!testDatabaseIsDisposable) {
-            await pool.execute("DELETE FROM notifications WHERE user_id = ?", [operatorId]);
-            await pool.execute("DELETE FROM users WHERE id = ?", [operatorId]);
-          }
+          await pool.execute("DELETE FROM notifications WHERE user_id = ?", [operatorId]);
+          await pool.execute("DELETE FROM users WHERE id = ?", [operatorId]);
         }
         cookie = savedAdminAuth.cookie;
         csrfToken = savedAdminAuth.csrfToken;

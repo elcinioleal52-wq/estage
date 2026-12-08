@@ -25,7 +25,11 @@ const attendanceSheetSchema = z.object({
   entries: z.array(z.object({
     enrollment_id: idSchema,
     status: z.enum(["present", "absent", "late", "excused", "justified"]),
+    expected_updated_at: z.string()
+      .regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/)
+      .nullable(),
   }).strict()).max(1000),
+  reason: z.string().trim().min(1).max(1000).optional(),
 }).strict().superRefine(({ entries }, context) => {
   const ids = entries.map((entry) => entry.enrollment_id);
   if (new Set(ids).size !== ids.length) {
@@ -330,7 +334,7 @@ export function createAcademicRouter(pool) {
   );
   router.put(
     "/sessions/:id/attendance",
-    requireRoles(pool, "trainer"),
+    requireRoles(pool, "trainer", "institution_staff"),
     validate(params("id"), "params"),
     validate(attendanceSheetSchema),
     async (request, response, next) => {
@@ -338,6 +342,7 @@ export function createAcademicRouter(pool) {
         response.json(await service.saveAttendanceSheet(
           request.params.id,
           request.body.entries,
+          request.body.reason,
           request.authUser,
         ));
       } catch (error) {

@@ -10,10 +10,12 @@ e resultados. O frontend e a API são servidos pela mesma aplicação Express.
   recursos da instituição.
 - **Operador (`institution_staff`):** gere cursos, módulos, formadores,
   formandos, turmas, inscrições, atribuições e definições de avaliação;
-  acompanha sessões, valida e publica pautas e confirma conclusões elegíveis.
+  acompanha sessões, corrige presenças enquanto a sessão estiver aberta,
+  encerra sessões, valida e publica pautas e confirma conclusões elegíveis.
 - **Formador (`trainer`):** consulta as turmas e definições de avaliação que
-  lhe estão atribuídas, regista presenças e resultados e submete pautas para
-  validação; não cria nem altera definições de avaliação.
+  lhe estão atribuídas, regista/corrige presenças da turma atribuída enquanto
+  a sessão estiver aberta, regista resultados e submete pautas para validação;
+  não cria nem altera definições de avaliação.
 - **Formando:** não tem conta nem portal de acesso nesta versão. Os seus dados
   académicos são geridos por operadores e formadores.
 
@@ -199,12 +201,17 @@ está implementada.
    - Como administrador, consulte o dashboard e crie as contas de operador e
      formadores.
    - Como operador, consulte cursos e módulos, turmas, inscrições e atribuições;
-     verifique as sessões e feche-as após confirmar as presenças.
+     corrija presenças com justificação enquanto a sessão estiver aberta e
+     encerre-a após confirmar a pauta.
    - Como formador A, consulte a turma atribuída, registe/corrija presenças
-     enquanto a sessão estiver aberta e submeta uma pauta.
+     com justificação quando alterar registos e submeta uma pauta.
    - Como operador, publique a pauta e verifique a elegibilidade de conclusão.
      Repita com o formador B para demonstrar o isolamento entre turmas.
    - Consulte notificações e resultados após as transições.
+   - As correções de presenças guardam o estado anterior e novo, o responsável,
+     a data e a justificação. O histórico é imutável; alterações genéricas de
+     presenças não são permitidas. Não existe ainda um fluxo institucional de
+     contestação de assiduidade definido.
 5. Os dados seed são fictícios e não criam utilizadores nem passwords. Não
    existe autenticação de formando nesta versão. As seeds usam IDs reservados
    e o runner recusa reaplicações com conteúdo divergente.

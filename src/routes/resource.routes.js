@@ -12,7 +12,12 @@ export function pedagogicalPolicy(table) {
     const method = request.method;
     const adminOrStaff = role === "admin" || role === "institution_staff";
 
-    if (["attendance", "results"].includes(table)) {
+    if (table === "attendance" && method !== "GET") {
+      next(new ApiError(403, "FORBIDDEN", "Attendance can only be recorded or corrected through its session sheet."));
+      return;
+    }
+
+    if (table === "results") {
       if (adminOrStaff && method !== "GET") {
         next(new ApiError(403, "FORBIDDEN", "Pedagogical records are read-only for administrators and institution staff."));
         return;

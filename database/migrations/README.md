@@ -47,6 +47,10 @@ failure counters keyed by account identity and source plus an independent
 per-source request bucket. It stores HMAC digests, not email addresses or IP
 addresses, and allows concurrent updates to be serialized by the application.
 
+Migration `016_attendance_correction_history.sql` adds immutable, justified
+attendance-correction history. It records only changes made after the migration;
+it does not invent a history for earlier attendance records.
+
 Migration 010 or 011 must never be re-applied directly after a partial failure.
 The checksum runner records a migration only after every SQL statement succeeds.
 If DDL executed without a checksum record, create a backup, inspect

@@ -233,13 +233,29 @@ export function createAcademicService(pool) {
         if (!lesson) throw new ApiError(404, "NOT_FOUND", "Session not found.");
         await assertClassAccess(connection, user, lesson.class_id);
         const [rows] = await connection.execute(
-          `SELECT e.id AS enrollment_id, s.first_name, s.last_name, a.status AS attendance_status
+          `SELECT e.id AS enrollment_id, s.first_name, s.last_name,
+            a.status AS attendance_status, a.updated_at AS attendance_updated_at
            FROM enrollments e JOIN students s ON s.id = e.student_id
            LEFT JOIN attendance a ON a.enrollment_id = e.id AND a.lesson_id = ?
            WHERE e.class_id = ? AND e.status = 'confirmed'
            ORDER BY s.last_name, s.first_name`,
           [lessonId, lesson.class_id],
         );
+        const [history] = await connection.execute(
+          `SELECT ac.id, ac.previous_status, ac.new_status, ac.reason, ac.changed_at,
+            u.email AS changed_by, s.first_name, s.last_name
+           FROM attendance_corrections ac
+           JOIN attendance a ON a.id = ac.attendance_id
+           JOIN enrollments e ON e.id = a.enrollment_id
+           JOIN students s ON s.id = e.student_id
+           JOIN users u ON u.id = ac.changed_by
+           WHERE a.lesson_id = ?
+           ORDER BY ac.changed_at DESC, ac.id DESC
+           LIMIT 100`,
+          [lessonId],
+        );
+        const sessionFinished =
+          new Date(String(lesson.ends_at).replace(" ", "T")).getTime() <= Date.now();
         return {
           lesson: {
             id: String(lesson.id),
@@ -251,11 +267,26 @@ export function createAcademicService(pool) {
             ends_at: lesson.ends_at,
             status: lesson.status,
             closed_at: lesson.closed_at,
+            can_edit:
+              ["trainer", "institution_staff"].includes(user.role) &&
+              !lesson.closed_at &&
+              !["completed", "cancelled", "suspended"].includes(lesson.status) &&
+              sessionFinished,
           },
           students: rows.map((row) => ({
             enrollment_id: String(row.enrollment_id),
             name: `${row.first_name} ${row.last_name}`,
             status: row.attendance_status,
+            updated_at: row.attendance_updated_at,
+          })),
+          history: history.map((row) => ({
+            id: String(row.id),
+            student: `${row.first_name} ${row.last_name}`,
+            previous_status: row.previous_status,
+            new_status: row.new_status,
+            reason: row.reason,
+            changed_at: row.changed_at,
+            changed_by: row.changed_by,
           })),
         };
       } finally {
@@ -263,20 +294,28 @@ export function createAcademicService(pool) {
       }
     },
 
-    async saveAttendanceSheet(lessonId, entries, user) {
+    async saveAttendanceSheet(lessonId, entries, reason, user) {
+      if (!["trainer", "institution_staff"].includes(user.role)) {
+        throw new ApiError(403, "FORBIDDEN", "Only trainers and the institution operator can manage attendance.");
+      }
       return transaction(pool, async (connection) => {
         const [lessons] = await connection.execute(
-          "SELECT id, class_id, status, closed_at, starts_at FROM lessons WHERE id = ? LIMIT 1 FOR UPDATE",
+          "SELECT id, class_id, status, closed_at, starts_at, ends_at FROM lessons WHERE id = ? LIMIT 1 FOR UPDATE",
           [lessonId],
         );
         const lesson = lessons[0];
         if (!lesson) throw new ApiError(404, "NOT_FOUND", "Session not found.");
-        await requireTrainerAssignment(connection, user.trainerId, lesson.class_id);
-        if (lesson.closed_at || ["cancelled", "suspended"].includes(lesson.status)) {
+        if (user.role === trainerRole) {
+          await requireTrainerAssignment(connection, user.trainerId, lesson.class_id);
+        }
+        if (
+          lesson.closed_at ||
+          ["completed", "cancelled", "suspended"].includes(lesson.status)
+        ) {
           throw new ApiError(409, "LESSON_CLOSED", "Attendance cannot be changed for this session.");
         }
-        if (new Date(lesson.starts_at).getTime() > Date.now()) {
-          throw new ApiError(409, "SESSION_NOT_STARTED", "Attendance cannot be recorded before the session starts.");
+        if (new Date(String(lesson.ends_at).replace(" ", "T")).getTime() > Date.now()) {
+          throw new ApiError(409, "SESSION_NOT_FINISHED", "Attendance can only be recorded after the session has finished.");
         }
         const [enrollments] = await connection.execute(
           "SELECT id FROM enrollments WHERE class_id = ? AND status = 'confirmed' ORDER BY id FOR UPDATE",
@@ -286,22 +325,74 @@ export function createAcademicService(pool) {
         if (entries.length !== expected.size || entries.some((entry) => !expected.has(entry.enrollment_id))) {
           throw new ApiError(400, "VALIDATION_ERROR", "The attendance sheet must include every active enrollment exactly once.");
         }
+        const [attendanceRows] = await connection.execute(
+          `SELECT id, enrollment_id, status, updated_at
+           FROM attendance WHERE lesson_id = ? ORDER BY enrollment_id FOR UPDATE`,
+          [lessonId],
+        );
+        const existingByEnrollment = new Map(
+          attendanceRows.map((row) => [String(row.enrollment_id), row]),
+        );
         for (const entry of entries) {
-          await connection.execute(
-            `INSERT INTO attendance (class_id, lesson_id, enrollment_id, status)
-             VALUES (?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE status = VALUES(status), updated_at = CURRENT_TIMESTAMP(6)`,
-            [lesson.class_id, lessonId, entry.enrollment_id, entry.status],
-          );
+          const existing = existingByEnrollment.get(entry.enrollment_id);
+          const versionMatches = existing
+            ? String(existing.updated_at) === entry.expected_updated_at
+            : entry.expected_updated_at === null;
+          if (!versionMatches) {
+            throw new ApiError(
+              409,
+              "ATTENDANCE_CONFLICT",
+              "The attendance sheet changed after it was loaded. Reload it before saving.",
+            );
+          }
         }
-        return { saved: entries.length };
+        const corrections = entries.filter((entry) => {
+          const existing = existingByEnrollment.get(entry.enrollment_id);
+          return existing && existing.status !== entry.status;
+        });
+        if (corrections.length && !reason?.trim()) {
+          throw new ApiError(400, "VALIDATION_ERROR", "A justification is required to correct recorded attendance.");
+        }
+        let corrected = 0;
+        for (const entry of entries) {
+          const existing = existingByEnrollment.get(entry.enrollment_id);
+          if (!existing) {
+            await connection.execute(
+              `INSERT INTO attendance (class_id, lesson_id, enrollment_id, status)
+               VALUES (?, ?, ?, ?)`,
+              [lesson.class_id, lessonId, entry.enrollment_id, entry.status],
+            );
+            continue;
+          }
+          if (existing.status === entry.status) continue;
+          await connection.execute(
+            `INSERT INTO attendance_corrections
+              (attendance_id, previous_status, new_status, changed_by, reason)
+             VALUES (?, ?, ?, ?, ?)`,
+            [existing.id, existing.status, entry.status, user.id, reason.trim()],
+          );
+          const [updateResult] = await connection.execute(
+            `UPDATE attendance SET status = ?
+             WHERE id = ? AND updated_at = ?`,
+            [entry.status, existing.id, existing.updated_at],
+          );
+          if (updateResult.affectedRows !== 1) {
+            throw new ApiError(
+              409,
+              "ATTENDANCE_CONFLICT",
+              "The attendance sheet changed while it was being saved. Reload it before retrying.",
+            );
+          }
+          corrected += 1;
+        }
+        return { saved: entries.length, corrected };
       });
     },
 
     async closeSession(lessonId, user) {
       return transaction(pool, async (connection) => {
         const [rows] = await connection.execute(
-          "SELECT id, class_id, title, starts_at, status, closed_at FROM lessons WHERE id = ? LIMIT 1 FOR UPDATE",
+          "SELECT id, class_id, title, starts_at, ends_at, status, closed_at FROM lessons WHERE id = ? LIMIT 1 FOR UPDATE",
           [lessonId],
         );
         const lesson = rows[0];
@@ -312,8 +403,8 @@ export function createAcademicService(pool) {
         if (["cancelled", "suspended"].includes(lesson.status)) {
           throw new ApiError(409, "SESSION_EXCLUDED", "Cancelled or suspended sessions cannot be closed as completed.");
         }
-        if (new Date(lesson.starts_at).getTime() > Date.now()) {
-          throw new ApiError(409, "SESSION_NOT_FINISHED", "A future session cannot be closed.");
+        if (new Date(String(lesson.ends_at).replace(" ", "T")).getTime() > Date.now()) {
+          throw new ApiError(409, "SESSION_NOT_FINISHED", "A session cannot be closed before it has finished.");
         }
         const [classRows] = await connection.execute(
           "SELECT id FROM classes WHERE id = ? LIMIT 1 FOR UPDATE",
